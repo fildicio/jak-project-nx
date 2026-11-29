@@ -3446,3 +3446,57 @@ limitation, ND's own code comment (the on-confirm
 progress-static-pc.gc:532). If text didn't change mid-session, that is by
 design; it applies on the next boot.
 
+## LFACCAR blackout after "Destroy War Factory Defenses" — borrow-slot overruns, root cause + full audit (AI-assisted, 2026-11-28)
+
+**Symptom:** after the war-factory-defense outro scene the game black-screens forever. `gk_stdout.txt`
+repeats `[klink] FIX 96 object lfaccar|faccar|vehicle-explosion has invalid top-level entry 0x0 (v5, flags 0x27) - skipping exec`
+~1/s (37 retries), `[pf] ... blackout load in progress`, no mission processes ever spawn. FIX 96's guard
+worked as designed - it named the objects; the real cause was in the GOAL-side log all along.
+
+**Root cause (proven, `data/log/jak3.2026-11-28T22-04-38.log` — MsgErr/NOTICE lines go there, NOT to gk_stdout):**
+```
+ERROR: -----> dgo file header faccar #x242b9c0 has overrun heap #x759e30 by 44448 bytes.  This is very bad!
+dkernel: heap overflow
+ERROR: -----> dgo file header vehicle-explosion ... by 67184 bytes ...
+dkernel: unable to malloc 22794 bytes for main-segment
+ERROR: -----> dgo file header lfaccar ... by 50880 bytes ...
+dkernel: unable to malloc 6033 bytes for main-segment
+```
+lfaccar borrows factorya slot0, PS2-sized `#x285` -> int(645*1.2)*1024 = 792576 B, while the ARM64
+LFACCAR.DGO is 1153952 B. The v5 linker streams objects one at a time into the slot; the accumulated
+linked data crosses the slot top on the tail members (faccar-ag, vehicle-explosion-ag, lfaccar-bt -
+the last three `lfaccar.gd` entries), and `jak3_work_v5()` early-returns via those MsgErr paths without
+ever reaching `m_entry = m_object_data + 4` (klink.cpp:457). Entry 0 -> FIX 96 skips exec -> level code
+never runs -> the GOAL load task retries every second -> blackout forever. Same bug class as jak2 FIX 79
+(lkiddoge). Slot formula: `int(value*1.2)*1024` (BORROW_MULT, level.gc:26), carved from the host heap top
+(level.gc:2076-2091); host heap = pages(memory-mode) x 154828.8.
+
+**Fixes (all in `goal_src/jak3/engine/level/level-info.gc`, deployed in GAME.CGO md5 `03e32cbca7e092225fc4bd4c49c755c3` at 23:48 — data-only, NRO unchanged):**
+- factorya slot0 `#x285`->`#x3d0` (792576 -> 1199104 B) - earlier session's fix, this session verified it
+  really is in the deployed 23:03 build AND in the new one; this is the fix for the reported blackout.
+- ctywide slot4 `#x32a`->`#x400` (995328 -> 1257984 B; LCTYBLOW.DGO 1172144) and slot3 `#x30c`->`#x2b2`
+  (958464 -> 847872; largest slot3 user LBLOWCST 809664 + ~38k spare). The Haven City blow-up story
+  mission would have black-screened the same way. Budget: measured ctywide-vis watermark 3776112 of the
+  7741439-byte city-center heap; net carve 3502080 -> 3654144 leaves ~311k own headroom. Slots 0-2 (504 KB)
+  must NOT shrink: ctypesc (537536 raw, ~430k linked) borrows them.
+- precura slot0 `#x258`->`#x276` (737280 -> 774144 B; LMECH.DGO 737904 - over by only 624 bytes).
+- gungame slot0 `#x1b`->`#x50` (32768 -> 98304 B; GUNGAME1/2 left only ~6k of slack).
+
+**Full audit:** every `:borrow-size` array (33) x every borrower - task `:borrow '((host slot level mode))`
+lists (task-control.gc:226 writes `borrow-info[slot]` at runtime), `borrowN` memory modes against their
+master's slot N, and `out/jak3/iso` DGO sizes. Only the above were over/tight. Two calibration facts from
+the hardware logs: a slot holds the LINKED footprint (~0.71-0.85x raw DGO - LPATK.DGO 2460112 raw links to
+~2.04M and fits stadiuma slot0 2236416 fine, stadium missions are proven OK, no fix needed), and
+`NOTICE: loaded X ... at top N` prints the actual heap watermark (lfaccar: top 843456 vs the 792576 slot =
+the 50880 overrun exactly). Raw+margin was still used for the fixes (matches the proven lfaccar criterion).
+
+**Hardware test (one SD trip; also covers the earlier session's fix):**
+1. Replay "Destroy War Factory Defenses" -> after the scene the car-ride mission (lfaccar) must start.
+   Expect NO `[klink] FIX 96` lines in gk_stdout and no `overrun heap` in `data/log/jak3.*.log`.
+2. Later sessions: the Haven City blow-up mission (lctyblow), any precursor-robot mission (lmech),
+   gun-game minigames.
+Rollback: revert the three commented slot edits in level-info.gc, re-run
+`./build-host/goalc/goalc --game jak3 --instruction-set arm64 --cmd '(make-group "iso")'`
+(incremental, ~13 s) and redeploy GAME.CGO; the previous md5 was `c805a0ad041696372cffbaf5d70a0687`
+(only the lfaccar fix, also rebuildable). NRO is unaffected either way.
+

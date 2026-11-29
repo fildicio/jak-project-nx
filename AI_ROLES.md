@@ -177,3 +177,12 @@ flag files, ejects). Read the logs in `hw-logs/` instead of asking the user to c
 CPU-side code: Qwen may write that code itself when a test decides PASS/FAIL. 7. The reviewer
 no longer trial-runs tasks that have a host test; Qwen's run is the trial, the reviewer reviews once.
 8. Plan in batches of 8-10 tasks so the reviewer is called less often.
+
+**Language rule (2026-11-24, user decision):** two builds, two language sets.
+- **User's SD card** (`/Volumes/SWITCH SD`, `sd-sync.sh`, any SD deploy): **English + Italian only.**
+  This is what's committed in `goal_src` (jak1 `progress-pc.gc`, jak2/jak3 `progress-static-pc.gc`).
+- **Public package for everyone** (`~/Desktop/JAk trilogy`, made with `scripts/package-switch.sh`):
+  **all languages that exist in the ISO.** Run `git apply docs/switch/all-languages-package.patch`,
+  `goalc --game jakN --instruction-set arm64 --cmd '(make-group "iso")'` for jak1/2/3, package,
+  then `git checkout HEAD -- goal_src` and recompile, so `out/` is EN+IT again before any SD deploy.
+  jak3 audio lists only ENG/FRE/GER/SPA/ITA/Commentary (no VAGWAD.JAP/KOR/RUS/POR/DUT in the ISO).

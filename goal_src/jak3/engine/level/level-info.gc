@@ -600,7 +600,19 @@
                     )
                   :borrow (new 'static 'level-borrow-info
                     :alias #f
-                    :borrow-size (new 'static 'array uint16 5 #x1a4 #x1a4 #x1a4 #x30c #x32a)
+                    ;; port: slot4 was #x32a (810 -> int(810*1.2)*1024 = 995328 bytes).
+                    ;; The ARM64 build's LCTYBLOW.DGO is 1172144 bytes and streams into
+                    ;; this slot (lfaccar-class borrow overrun: tail objects overrun the
+                    ;; heap, klink v5 exits without setting a top-level entry, the level's
+                    ;; code never execs, and the city-blow mission black-screens).
+                    ;; #x400 -> int(1024*1.2)*1024 = 1257984 bytes: DGO + ~86k spare.
+                    ;; To pay for it, slot3 shrinks #x30c -> #x2b2 (958464 -> 847872):
+                    ;; its largest user LBLOWCST.DGO (809664) still fits with ~38k spare.
+                    ;; Net carve 3502080 -> 3654144, own headroom stays ~311k over the
+                    ;; measured ctywide-vis watermark (3776112 of the 7741439-byte
+                    ;; city-center heap). Slots 0-2 (504 KB) must NOT shrink: ctypesc
+                    ;; (537536 raw, ~430k linked) borrows them.
+                    :borrow-size (new 'static 'array uint16 5 #x1a4 #x1a4 #x1a4 #x2b2 #x400)
                     :borrow-info (new 'static 'array object 5 #f #f #f #f #f)
                     )
                   :bottom-height (meters -15)
@@ -4789,7 +4801,12 @@
                   :callback-list '()
                   :borrow (new 'static 'level-borrow-info
                     :alias #f
-                    :borrow-size (new 'static 'array uint16 5 #x1b #x2ee #x0 #x0 #x0)
+                    ;; port: slot0 was #x1b (27 -> int(27*1.2)*1024 = 32768 bytes); the
+                    ;; ARM64 GUNGAME1.DGO (26944) / GUNGAME2.DGO (26432) left only ~6k of
+                    ;; slack - one code-size tweak away from the lfaccar-class overrun.
+                    ;; #x50 -> int(80*1.2)*1024 = 98304 bytes; the gungame host heap
+                    ;; (7431782) has ~6.4 MB free, so the extra 65536 bytes are free.
+                    :borrow-size (new 'static 'array uint16 5 #x50 #x2ee #x0 #x0 #x0)
                     :borrow-info (new 'static 'array object 5 #f #f #f #f #f)
                     )
                   :bottom-height (meters -15)
@@ -18624,7 +18641,13 @@
                    :callback-list '()
                    :borrow (new 'static 'level-borrow-info
                      :alias #f
-                     :borrow-size (new 'static 'array uint16 5 #x285 #x8fc #x0 #x0 #x0)
+                     ;; port: slot0 (lfaccar) was #x285 (slot = int(1.2*size)*1024 = 792576 bytes).
+                     ;; The ARM64 build's LFACCAR.DGO is 1153952 bytes and streams into this slot
+                     ;; (64-byte object headers included), overflowing it and hanging the linker.
+                     ;; #x3d0 -> 1199104 bytes: full DGO + link scratch + alignment with ~45k spare.
+                     ;; factorya budget: own DGO 3165824 + carve (slot0+slot1 4025344) = 7191168
+                     ;; of the 7431782 byte small-edge heap, ~240k left for runtime allocations.
+                     :borrow-size (new 'static 'array uint16 5 #x3d0 #x8fc #x0 #x0 #x0)
                      :borrow-info (new 'static 'array object 5 #f #f #f #f #f)
                      )
                    :bottom-height (meters -150)
@@ -19578,7 +19601,15 @@
                     )
                   :borrow (new 'static 'level-borrow-info
                     :alias #f
-                    :borrow-size (new 'static 'array uint16 5 #x258 #x0 #x0 #x0 #x0)
+                    ;; port: slot0 was #x258 (600 -> int(600*1.2)*1024 = 737280 bytes).
+                    ;; The ARM64 build's LMECH.DGO is 737904 bytes - 624 over the slot
+                    ;; (lfaccar-class borrow overrun: tail objects overrun the heap,
+                    ;; klink v5 exits without setting a top-level entry, the level's
+                    ;; code never execs and the mission black-screens). #x276 ->
+                    ;; int(630*1.2)*1024 = 774144 bytes: DGO + ~36k spare.
+                    ;; precura budget: own PRECA.DGO links to ~4.1 MB of the 7431782-byte
+                    ;; small-edge heap, so the extra 36864 bytes are free.
+                    :borrow-size (new 'static 'array uint16 5 #x276 #x0 #x0 #x0 #x0)
                     :borrow-info (new 'static 'array object 5 #f #f #f #f #f)
                     )
                   :bottom-height (meters -20)
