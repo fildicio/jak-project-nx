@@ -80,6 +80,11 @@ fi
 mkdir -p "${DATA}/out"
 cp -R "${ROOT}/out/${GAME}" "${DATA}/out/${GAME}"
 
+# jak3's deko3d renderer is still opt-in (dk_pass_on, dk_renderer.cpp); jak1/jak2 have it always on.
+if [[ "${GAME}" == "jak3" ]]; then
+  touch "${APP}/gk_dk3d.txt" "${APP}/gk_dkload.txt" "${APP}/gk_dktfrag.txt"
+fi
+
 cat > "${APP}/README.txt" <<EOF
 OpenGOAL ${GAME} for Nintendo Switch
 Switch port made by fildicio (github.com/fildicio/jak-project-switch).
