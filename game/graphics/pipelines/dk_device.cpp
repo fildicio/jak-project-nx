@@ -41,6 +41,9 @@
 #include "dksh/sprite3_vert_dksh.h"  // T79
 #include "dksh/sprite3_frag_dksh.h"
 #include "dksh/sprite3_ez_frag_dksh.h"  // #17 early-Z sprite variant
+#include "dksh/sprite_lowres_vert_dksh.h"  // FIX 177: 540p particle layer
+#include "dksh/sprite_lowres_depth_frag_dksh.h"
+#include "dksh/sprite_lowres_comp_frag_dksh.h"
 #include "dksh/direct_vert_dksh.h"  // T80
 #include "dksh/direct_frag_dksh.h"
 #include "dksh/eye_vert_dksh.h"  // T82
@@ -262,6 +265,8 @@ DkShader s_spriteVsh, s_spriteFsh;  // T79
 bool s_have_sprite = false;
 DkShader s_spriteFshEz;  // #17
 bool s_have_sprite_ez = false;
+SpriteLowresShaders s_spriteLowres;  // FIX 177
+bool s_have_sprite_lowres = false;
 DkShader s_directVsh, s_directFsh;  // T80
 bool s_have_direct = false;
 DkShader s_eyeVsh, s_eyeFsh;  // T82
@@ -504,6 +509,7 @@ void shutdown() {
   s_have_merc = false;   // T78
   s_have_sprite = false; // T79
   s_have_sprite_ez = false;
+  s_have_sprite_lowres = false;
   s_have_direct = false; // T80
   s_have_eye = false;  // T82
   s_have_ocean_common = false;  // T95
@@ -1011,6 +1017,16 @@ bool init(int fb_width, int fb_height) {
                         s_have_etie_base ? "ok" : "FAILED", (code_off + 1023) / 1024);
       }
     }
+    // FIX 177 (AI-assisted): 540p particle layer. Optional: without it particles stay full-res.
+    s_have_sprite_lowres =
+        load_shader(&s_spriteLowres.vsh, sprite_lowres_vert_dksh, sprite_lowres_vert_dksh_size,
+                    &code_off) &&
+        load_shader(&s_spriteLowres.depth_fsh, sprite_lowres_depth_frag_dksh,
+                    sprite_lowres_depth_frag_dksh_size, &code_off) &&
+        load_shader(&s_spriteLowres.comp_fsh, sprite_lowres_comp_frag_dksh,
+                    sprite_lowres_comp_frag_dksh_size, &code_off);
+    switch_run_logf("[dk] low-res particle shaders %s, code used %u KB",
+                    s_have_sprite_lowres ? "ok" : "FAILED", (code_off + 1023) / 1024);
   }
   memset(s_sliceFence, 0, sizeof(s_sliceFence));
   memset(&s_uploadFence, 0, sizeof(s_uploadFence));
@@ -1709,6 +1725,12 @@ bool sprite_fsh_early(DkShader* out) {  // #17
     *out = s_spriteFshEz;
   }
   return s_have_sprite_ez;
+}
+bool sprite_lowres_shaders(SpriteLowresShaders* out) {  // FIX 177
+  if (s_have_sprite_lowres) {
+    *out = s_spriteLowres;
+  }
+  return s_have_sprite_lowres;
 }
 DkShader direct_vsh() { return s_directVsh; }  // T80
 DkShader direct_fsh() { return s_directFsh; }

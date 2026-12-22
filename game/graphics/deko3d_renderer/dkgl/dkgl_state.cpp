@@ -87,6 +87,10 @@ void begin_bucket() {
   for (auto& b : g_ubo_bindings) {
     b = UboBinding{};  // TODO #5: a stale bone range must never leak into the next bucket
   }
+  // FIX 178 (AI-assisted, J18): Merc2 binds its first texture BEFORE it selects a unit. A
+  // bucket that ended on unit 10 (Tie3 setup without its draw) sent that bind to unit 10, and
+  // the model's first draw sampled whatever unit 0 still held (jak2 Dead Town walls/bridge).
+  g_active_texture_unit = 0;
   reset_emit_cache();  // T106: re-emit ALL state on the next draw (bucket boundary)
 }
 

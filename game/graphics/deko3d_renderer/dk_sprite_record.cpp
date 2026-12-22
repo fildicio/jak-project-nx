@@ -34,6 +34,143 @@ uint32_t s_misses = 0;
 bool s_early_z = true;   // #17
 uint32_t s_early_draws = 0;
 
+// ---- FIX 177 (AI-assisted): 540p particle layer ----
+uint32_t s_lr_color = 0, s_lr_depth = 0;  // dktexgpu ids of the layer
+uint32_t s_lr_w = 0, s_lr_h = 0;
+uint32_t s_lr_frame_depth = 0;  // sampled alias of the frame depth image
+bool s_lr_failed = false;
+bool s_lr_on = false;
+int s_lr_hold = 0;           // frames the layer stays on after the load drops
+uint32_t s_lr_frames = 0;    // frames drawn through the layer since the last log line
+float s_lr_cover_max = 0.f;  // biggest coverage since the last log line
+
+bool lowres_ready(int fb_w, int fb_h) {
+  dkdev::SpriteLowresShaders sh;
+  const void* depth = dkdev::frame_depth_image();
+  if (s_lr_failed || depth == nullptr || !dkdev::sprite_lowres_shaders(&sh)) {
+    return false;
+  }
+  const uint32_t h = (uint32_t)lowres_height(fb_h);
+  const uint32_t w = ((uint32_t)fb_w * h / (uint32_t)fb_h + 1) & ~1u;
+  if (w != s_lr_w || h != s_lr_h) {
+    dktexgpu::release(s_lr_color);
+    dktexgpu::release(s_lr_depth);
+    s_lr_color = dktexgpu::create_render_target(w, h);
+    s_lr_depth = dktexgpu::create_depth_target(w, h);
+    s_lr_w = w;
+    s_lr_h = h;
+    switch_run_logf("[dk] low-res particle layer %ux%u (frame %dx%d) %s", w, h, fb_w, fb_h,
+                    s_lr_color && s_lr_depth ? "ready" : "FAILED");
+  }
+  // every frame: docking re-creates the frame depth image (same rule as the dkgl glow alias)
+  s_lr_frame_depth =
+      dktexgpu::alias_external_image(s_lr_frame_depth, depth, (uint32_t)fb_w, (uint32_t)fb_h);
+  if (s_lr_color == 0 || s_lr_depth == 0 || s_lr_frame_depth == 0) {
+    s_lr_failed = true;
+    switch_run_logf("[dk] low-res particles disabled: no target");
+    return false;
+  }
+  return true;
+}
+
+// Is the layer used this frame? Auto: only when it saves more than it costs; held for half a
+// second so a flickering load does not flicker the sharpness.
+bool lowres_decide(float cover, int fb_w, int fb_h) {
+  const LowresMode mode = lowres_mode();
+  if (mode == LowresMode::Off || fb_h <= lowres_height(fb_h)) {
+    return false;
+  }
+  s_lr_cover_max = cover > s_lr_cover_max ? cover : s_lr_cover_max;
+  if (mode == LowresMode::Always || lowres_pays(cover, fb_w, fb_h, s_lr_on)) {
+    s_lr_hold = 30;
+  } else if (s_lr_hold > 0) {
+    s_lr_hold--;
+  }
+  s_lr_on = s_lr_hold > 0;
+  return s_lr_on;
+}
+
+// Full-screen triangle with the lowres vertex shader.
+void lowres_fullscreen(DkCmdBuf cb, const DkShader& vsh, const DkShader& fsh, uint32_t tex_slot,
+                       bool linear, bool write_depth) {
+  DkShader const* sh[] = {&vsh, &fsh};
+  dkCmdBufBindShaders(cb, DkStageFlag_GraphicsMask, sh, 2);
+  DkDepthStencilState ds;
+  dkDepthStencilStateDefaults(&ds);
+  ds.depthTestEnable = write_depth;  // the depth write needs the test unit on; Always passes
+  ds.depthWriteEnable = write_depth;
+  ds.depthCompareOp = DkCompareOp_Always;
+  dkCmdBufBindDepthStencilState(cb, &ds);
+  DkRasterizerState rs;
+  dkRasterizerStateDefaults(&rs);
+  rs.cullMode = DkFace_None;
+  dkCmdBufBindRasterizerState(cb, &rs);
+  DkColorState cs;
+  dkColorStateDefaults(&cs);
+  dkColorStateSetBlendEnable(&cs, 0, !write_depth);
+  dkCmdBufBindColorState(cb, &cs);
+  DkColorWriteState cw;
+  dkColorWriteStateDefaults(&cw);
+  dkColorWriteStateSetMask(&cw, 0, write_depth ? 0 : DkColorMask_RGB);
+  dkCmdBufBindColorWriteState(cb, &cw);
+  DkBlendState bs;  // frame = frame * layer.a + layer.rgb
+  dkBlendStateDefaults(&bs);
+  bs.colorBlendOp = DkBlendOp_Add;
+  bs.srcColorBlendFactor = DkBlendFactor_One;
+  bs.dstColorBlendFactor = DkBlendFactor_SrcAlpha;
+  dkCmdBufBindBlendStates(cb, 0, &bs, 1);
+  dkCmdBufBindVtxAttribState(cb, nullptr, 0);
+  dkCmdBufBindVtxBufferState(cb, nullptr, 0);
+  uint8_t samp = 0;
+  dkpipe::find_sampler(true, true, linear, false, &samp);
+  dkCmdBufBindTexture(cb, DkStage_Fragment, 0, dkMakeTextureHandle(tex_slot, samp));
+  dkCmdBufDraw(cb, DkPrimitive_Triangles, 3, 1, 0, 0);
+}
+
+void lowres_begin(DkCmdBuf cb) {
+  dkdev::SpriteLowresShaders sh;
+  dkdev::sprite_lowres_shaders(&sh);
+  // world depth written -> sampled by the depth copy
+  dkCmdBufBarrier(cb, DkBarrier_Fragments, DkInvalidateFlags_Image | DkInvalidateFlags_L2Cache);
+  DkImageView cv, dv;
+  dkImageViewDefaults(&cv, (const DkImage*)dktexgpu::image_of(s_lr_color));
+  dkImageViewDefaults(&dv, (const DkImage*)dktexgpu::image_of(s_lr_depth));
+  dkCmdBufBindRenderTarget(cb, &cv, &dv);
+  const DkViewport vp = {0.0f, 0.0f, (float)s_lr_w, (float)s_lr_h, 0.0f, 1.0f};
+  const DkScissor sc = {0, 0, s_lr_w, s_lr_h};
+  dkCmdBufSetViewports(cb, 0, &vp, 1);
+  dkCmdBufSetScissors(cb, 0, &sc, 1);
+  // no light added, frame fully visible
+  dkCmdBufClearColorFloat(cb, 0, DkColorMask_RGBA, 0.0f, 0.0f, 0.0f, 1.0f);
+  lowres_fullscreen(cb, sh.vsh, sh.depth_fsh, dktexgpu::slot_of(s_lr_frame_depth), false, true);
+}
+
+void lowres_end(DkCmdBuf cb, int fb_w, int fb_h) {
+  dkdev::SpriteLowresShaders sh;
+  dkdev::sprite_lowres_shaders(&sh);
+  dkCmdBufBarrier(cb, DkBarrier_Fragments, DkInvalidateFlags_Image | DkInvalidateFlags_L2Cache);
+  dkdev::rebind_frame_target();
+  const DkViewport vp = {0.0f, 0.0f, (float)fb_w, (float)fb_h, 0.0f, 1.0f};
+  dkCmdBufSetViewports(cb, 0, &vp, 1);
+  lowres_fullscreen(cb, sh.vsh, sh.comp_fsh, dktexgpu::slot_of(s_lr_color), true, false);
+}
+
+// The colour equation stays the draw's own; alpha accumulates how much of the frame shows through:
+// alpha blending covers it (T = T * (1 - a)), additive blending leaves it alone.
+void lowres_blend(DkCmdBuf cb, dkpipe::Blend b) {
+  DkBlendState bs;
+  dkBlendStateDefaults(&bs);
+  const bool cover = b == dkpipe::Blend::StdAlpha;
+  bs.colorBlendOp = DkBlendOp_Add;
+  bs.srcColorBlendFactor =
+      b == dkpipe::Blend::Fix128Add ? DkBlendFactor_One : DkBlendFactor_SrcAlpha;
+  bs.dstColorBlendFactor = cover ? DkBlendFactor_InvSrcAlpha : DkBlendFactor_One;
+  bs.alphaBlendOp = DkBlendOp_Add;
+  bs.srcAlphaBlendFactor = DkBlendFactor_Zero;
+  bs.dstAlphaBlendFactor = cover ? DkBlendFactor_InvSrcAlpha : DkBlendFactor_One;
+  dkCmdBufBindBlendStates(cb, 0, &bs, 1);
+}
+
 }  // namespace
 
 void set_early_z(bool on) {
@@ -48,12 +185,16 @@ void record_world(int fb_w, int fb_h) {
   DkCmdBuf cb = dkdev::cmd_handle();
   const DkGpuAddr data = dkMemBlockGetGpuAddr(dkdev::data_mem());
 
+  // FIX 177: decided before any state is bound (creating the layer submits its own commands)
+  const LowresRun run = pick_lowres_run(f.draws);
+  const bool lowres =
+      lowres_decide(run.cover, fb_w, fb_h) && run.count > 0 && lowres_ready(fb_w, fb_h);
+
   DkViewport vp = {0.0f, 0.0f, (float)fb_w, (float)fb_h, 0.0f, 1.0f};
   dkCmdBufSetViewports(cb, 0, &vp, 1);
   DkShader vsh = dkdev::sprite_vsh();
   DkShader fsh = dkdev::sprite_fsh();
   DkShader const* sh[] = {&vsh, &fsh};
-  dkCmdBufBindShaders(cb, DkStageFlag_GraphicsMask, sh, 2);
   // #17 (AI-assisted): without depth write, testing depth before the shader gives the same
   // picture (discard can no longer change the depth buffer) but skips hidden particle pixels.
   DkShader fsh_ez;
@@ -66,8 +207,12 @@ void record_world(int fb_w, int fb_h) {
   dkCmdBufBindSamplerDescriptorSet(cb, data + dkdev::sampler_set_off(),
                                    dkdev::sampler_set_count());
   const DkVtxBufferState vbuf = {64, 0};
-  dkCmdBufBindVtxAttribState(cb, kSpriteAttribs, 5);
-  dkCmdBufBindVtxBufferState(cb, &vbuf, 1);
+  auto bind_sprite_state = [&]() {
+    dkCmdBufBindShaders(cb, DkStageFlag_GraphicsMask, sh, 2);
+    dkCmdBufBindVtxAttribState(cb, kSpriteAttribs, 5);
+    dkCmdBufBindVtxBufferState(cb, &vbuf, 1);
+  };
+  bind_sprite_state();
   dkCmdBufSetPrimitiveRestart(cb, true, UINT32_MAX);
   dkCmdBufBindVtxBuffer(cb, 0, f.vert_gpu, f.vert_bytes);
   dkCmdBufBindUniformBuffer(cb, DkStage_Vertex, 7, f.params_gpu, kVertParamBytes);
@@ -75,7 +220,25 @@ void record_world(int fb_w, int fb_h) {
   const dkpipe::PipelineDesc* bound = nullptr;
   uint64_t bound_frag = 0;
   uint32_t draws = 0;
-  for (const DrawCmd& c : f.draws) {
+  bool in_layer = false;
+  // the full-screen passes replace shaders, vertex layout and fixed state: bind ours again
+  auto switch_layer = [&](bool on) {
+    if (on) {
+      lowres_begin(cb);
+    } else {
+      lowres_end(cb, fb_w, fb_h);
+    }
+    in_layer = on;
+    bind_sprite_state();
+    bound = nullptr;
+    ez_bound = false;
+  };
+  for (size_t i = 0; i < f.draws.size(); i++) {
+    const DrawCmd& c = f.draws[i];
+    const bool want_layer = lowres && i >= run.first && i < run.first + run.count;
+    if (want_layer != in_layer) {
+      switch_layer(want_layer);
+    }
     const uint32_t tex_slot = dktexgpu::slot_of(c.tex_id);
     if (tex_slot == UINT32_MAX) {
       continue;
@@ -97,6 +260,9 @@ void record_world(int fb_w, int fb_h) {
     }
     if (desc != bound) {
       dkpipe::record_graphics_state(cb, *desc);
+      if (in_layer) {
+        lowres_blend(cb, ax.blend);
+      }
       bound = desc;
     }
     const bool want_ez = have_ez && !c.depth_write;
@@ -117,6 +283,10 @@ void record_world(int fb_w, int fb_h) {
     dkCmdBufDrawIndexed(cb, DkPrimitive_TriangleStrip, c.idx_count, 1, 0, 0, 0);
     draws++;
   }
+  if (in_layer) {
+    switch_layer(false);
+  }
+  s_lr_frames += lowres ? 1 : 0;
   s_frames++;
   if (s_frames == 1 || s_frames % 600 == 0) {
     switch_run_logf("[dk] sprite frame %llu: sprites=%u draws=%u/%u no_tex=%u dropped=%u "
@@ -124,6 +294,13 @@ void record_world(int fb_w, int fb_h) {
                     (unsigned long long)s_frames, f.sprites, draws, (unsigned)f.draws.size(),
                     f.no_tex, f.dropped, s_misses, s_early_draws, f.mode3,
                     (unsigned long long)mode3_total());
+    if (lowres_mode() != LowresMode::Off) {  // FIX 177
+      switch_run_logf("[dk] low-res particles: frames=%u/600 cover now=%.2f max=%.2f run=%u/%u",
+                      s_lr_frames, run.cover, s_lr_cover_max, (unsigned)run.count,
+                      (unsigned)f.draws.size());
+      s_lr_frames = 0;
+      s_lr_cover_max = 0.f;
+    }
   }
 }
 

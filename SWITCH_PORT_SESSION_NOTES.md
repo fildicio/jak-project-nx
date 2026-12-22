@@ -7605,3 +7605,225 @@ fixed only in the **undeployed** T101 vendored lib, `gpu_3d_state.cpp:130`):
 T102 — its checklist now names these exact symptoms. Expect the near-water shine to
 drop visibly (that drop IS GL parity). SD not mounted this session; build tree not
 present, so `scripts/ai/check-switch.sh jak1` must run again before the md5 check.
+
+## 2026-12-01 (later) — jak2 port of the hint-text cache (AI-assisted)
+
+**Question:** does the text fix also help jak2? The deployed jak3 files don't, but the
+same GOAL pattern exists in jak2 — found and fixed:
+
+1. `levels/city/oracle/oracle-training.gc` — all four Dark-Jak oracle trainings
+   (dark-bomb / dark-blast / dark-invincible / dark-giant) run
+   `(format (clear *temp-string*) (lookup-text! …)) + print-game-text` **every frame**
+   in their `TASK_MANAGER_UPDATE_HOOK` while the tutorial message is up. jak2's exact
+   equivalent of the jak3 temple symptom.
+2. `levels/gungame/gungame-obs.gc` — `training-manager`'s `render-text` (called in
+   per-frame `(until …)` loops for the gun tutorial texts).
+3. Engine type: `task-manager` (`engine/game/task/task-control-h.gc`) gained
+   `text-cache-id` (text-id) + `text-cache` (string) appended **after `intro-time`** —
+   appended fields keep every existing offset and the `:overlay-at` hud overlays
+   stable; all jak2 DGOs recompile together so subclass offsets stay consistent.
+   `training-manager` got the same two fields.
+
+Fix shape is identical to jak3: allocate a 2048-byte `'global` string once per
+process, re-lookup+format only when the text-id changes, emit from the cache every
+frame. **REVERTED 2026-12-01 (same day):** the jak3 HW A/B showed the cache kills
+the visible hint text (see the REMOVED block in the jak3 entry) — since the jak2
+port shares the exact mechanism, all four files were reverted before it was ever
+deployed, and jak2 was rebuilt clean (933 targets PASS). The five per-frame format
+sites remain open perf targets for a properly-diagnosed retry.
+
+Build: jak2 `make-group "iso"` PASS (933 targets, 0 errors). **NOT deployed** —
+deliberately held until the jak3 temple A/B comes back positive (same mechanism must
+be proven on HW first).
+**jak2 deploy delta (md5-diffed vs card, 54 files):** the fix itself is exactly
+`GAME.CGO` `e83817b4…` (engine task-manager deftype), `ORACLE.DGO` `0d7ad93c…`
+(dark-jak trainings), `GGA.DGO` (gun-game; new md5 in the diff list) — those three go
+together. The other ~51 files are **pre-existing, unrelated** tree-vs-card drift
+(`NNCOMMON/NN­SUBTI2.TXT`, `SCREEN1.*`, `VAGWAD.*` for FRE/GER/JAP/KOR/SPA, `TSZ.DGO`)
+from the newer language-package commit that was never deployed to the jak2 card —
+deploy decision for those is separate from this fix (data files, no link interaction).
+Minimal fix deploy = the 3 files above; full tree sync = all 54.
+
+
+
+
+## 2026-12-01 — jak3 session log analysis: Light-Jak training + hint-text frame loss (AI-assisted)
+
+**User symptom:** jak3 visibly losing frames (a) right after coming back from Light
+Jak, and (b) while the hint text ("indications") is written at the bottom of the
+screen. SD card handed over for log analysis; no code changes this session.
+
+**Session:** `data/log/jak3.2026-12-01T02-06-07.log` + `gk_run_log.txt` (both from the
+same run: created 02:06:08, last write 02:15:30 — ~9 min, boot → intro → temple
+Light-Jak bestowal + training → Haven missions → quit to title). GOAL log stamps are
+`[MM:SS]` within the hour, so elapsed(s) = stamp − 367.
+
+**Numbers (from `[dk] split ms`, every 10 s):**
+
+1. **Temple Light-Jak training = worst slowdown of the session** (elapsed 402–443 s,
+   the section where the light eco runs out / you revert, hint text on screen):
+   slow frames 150 → 211 → 254 → 275 → 225 per 10-s window, of only 377–553 frames
+   actually rendered (23–37% under budget), `chainwait` 12–19 ms. GPU **healthy**:
+   `gpu world` 7.5–8.8 ms, 0 frames over 16.7 — pure `ee` attribution.
+2. **The GOAL profiler names the process**: `temple-defend-training self 11.7–18.9 ms
+   incl==self, max 68–73 ms, x1.0/frame`. That is the `task-manager-lightjak-training-swoop`
+   process (task node "temple-defend-training", `game-task.gc:13383`, manager spawn
+   `game-task.gc:13415`).
+3. **EE starvation is most of it**: FIX 151 lines show `ee wall 18–32 ms, cpu only
+   6.6–7.7 ms/frame (off-core 11.6–25.2)`. Pinning is off (`[cores] pinning
+   disabled`), so the render thread's dkgl capture + loader + the ISO thread's
+   VAG-seek storm (windgust streams ping-pong ~68 MB ↔ ~522 MB offsets in the 800 MB
+   `VAGWAD INT` every 1–2 s during exactly this section) steal the EE's core.
+4. **Hint text code path (GOAL)**: `temple-obs.gc:521` swoop `:code` runs every frame
+   and calls `task-manager-lightjak-training-method-32` (`temple-obs.gc:424`) in 3 of
+   4 branches. method-32 re-does the whole chain per frame: `new 'stack font-context`
+   + `lookup-text!` + `(format (clear *temp-string*) …)` + `print-game-text` with
+   flags `middle middle-vert` — and `middle-vert` makes `print-game-text`
+   (`engine/ui/text.gc:421`) do a **second, invisible measure pass** (text.gc:457)
+   before the real print. `lookup-text!` itself is a binary search (text.gc:160) —
+   cheap; the cost is format + double layout per frame.
+   Also `subtitle3` (speech subtitles) shows separately at `self 1.27 ms x1.0/frame`,
+   and `candle-flame-part` x89/frame 0.45–0.55 ms in the same window.
+5. **Bestowal cutscene (~92 s)**: brief, slow 62 (ee 50); bucket counters confirm the
+   burst: glow +24.6k draws, distort +553, eye draws +9040 in that 10-s window
+   (light-eco beam + eye close-ups).
+6. **City section with mission/hint text (473–543 s)**: `[dk] capture ms` shows the
+   emulated-GL text/HUD path rising to **dkgl 4.4–5.2 ms/frame** (vs ~1.3–1.8
+   elsewhere; top buckets b6, b462, b377/b367/b362/b372), `display-sync` (GOAL waiting
+   on the display thread) 5.3–8.2 ms/frame, and one window with `cpu 68` slow frames.
+   `[dkgl] perf glUniform +741228 (changed 144106)` per 600 frames = ~1235
+   emulated-GL uniform calls/frame — the per-draw cost of text/HUD via dkgl.
+   Separately, 473 s had slow 194 (loader 101, gpu 67) — level streaming, unrelated.
+7. **Streaming noise**: 45 × `Kernel dispatch time` >50 ms in 9 min, all clustered on
+   soundbank load/unload + level discards + the windgust VAG seek churn above. Benign:
+   `Multiple textures named lightjak-wings` (known duplicate-name), `could not resize
+   texture pool to remove gamefont` (fires once at boot in every session).
+
+**Constraint recorded (user directive 2026-12-01):** all renderer work on the Switch
+goes through the **dkgl GL-compat layer** — never new native deko3d passes for game
+content. (An earlier suggestion to "port DirectDk/T80 to jak3" violates this; drop it.)
+
+**Next steps, in order:**
+1. Decompose method-32's 11–19 ms: temporary `pc-prof` (or run-log counter) brackets
+   around `lookup-text!+format` vs `print-game-text` inside method-32, one hardware
+   run in the temple training. Without this split we don't know if caching the
+   formatted string (re-format only when the text-id changes, keep the per-frame
+   emit — the draw buffer is rebuilt every frame in GOAL, so the emit can't be cached)
+   is worth it.
+2. Off-core: re-run the FIX 70 pinning A/B **in the temple training**, not just
+   streaming boots (the F70 verdict "neutral" was a streaming-workload comparison;
+   here the EE loses 11–25 ms/frame to the render/ISO threads). Per the hitch-rate
+   metric rule: same-area sessions, report duration + total slow frames + max-in-10 s.
+3. dkgl-side text/HUD cost (city section): profile the b6/b462 draw loop inside
+   `dkgl` for per-draw overhead (uniform revalidation, texture rebinds) — fix belongs
+   in `game/graphics/deko3d_renderer/dkgl/*` only.
+
+**Read-out (2026-12-01 02:36 session, instrumented TEMA `186d2e53…`):** the split was
+decisive. In the temple training windows, `[goal] text-lookup+format self 9.85–28.87
+ms/frame (max 31.7–72.9 ms, x0.6–1.0/frame)` vs `text-emit self 0.15 ms (max 0.23)`.
+So the cost is the **lookup + GOAL format**, not the layout/emit — `print-game-text`
+with its middle-vert double pass is effectively free. (Caveat kept from session 1:
+bracket times are wall, and the EE was also preempted — but whatever the true CPU
+share, skipping the work removes both.)
+
+**FIX (2026-12-01, AI-assisted) — per-instance text cache in `temple-obs.gc`:**
+- `task-manager-lightjak-training` gained fields `cached-text-id` (text-id) and
+  `cached-text` (string). method-32 now allocates a 2048-byte `'global` string once
+  per process, formats into it **only when the text-id changes** (bracket retained
+  around that path, so the next run shows `text-lookup+format` ≈ x0.0/frame), and
+  `print-game-text` reads the cached string every frame (emit must stay per-frame —
+  GOAL draw buffers are rebuilt each frame). Cache lives on the process, so rogue
+  task managers that outlive the level never touch a dead level segment (why we did
+  NOT use file statics — the NOTICEs show this family going rogue).
+- Host rebuild PASS (1164 targets). New **TEMA.DGO** md5 `26bfb4ce6e4f9198f7e0d42d6cdf11ed`
+  (6 220 992 B), verified to contain the new type fields. Instrumentation brackets
+  kept one more run for the after-numbers; remove after the A/B.
+- **Twin fixed too:** `comb-obs.gc` has the identical pattern in
+  `task-manager-lightjak-training-shield` `print-text` (the shield training; same
+  per-frame `lookup-text! + format`). Same cache fix applied (no brackets there).
+  comb-obs links into RAILA + COMBA → deploy delta is now **three files**:
+  `TEMA.DGO` `26bfb4ce…`, `COMBA.DGO` `4f6a10b0…`, `RAILA.DGO` `ef65d1d5…`
+  (all verified to contain the cached-text fields).
+- **Deploy:** card was out at build time. On next insert: backup current live
+  (instrumented `186d2e53…`) → copy new `26bfb4ce…` → md5-verify, as ONE chained
+  command. Baseline to keep on card: `.bak-pre-textprof` = pristine `25515d4c…`
+  (already there).
+- **Deployed 2026-12-01 (user OK, one chained command per the rule):** live `TEMA.DGO`
+  `26bfb4ce…` ✓, `COMBA.DGO` `4f6a10b0…` ✓, `RAILA.DGO` `ef65d1d5…` ✓ (md5-verified on
+  card). Rollback chain on card: `*.bak-pre-textfix` = previous live (TEMA = instrumented
+  `186d2e53…`; COMBA `91f7e4c6…`; RAILA `8a73ef82…`), plus `TEMA.DGO.bak-pre-textprof`
+  = pristine `25515d4c…`.
+- **A/B read-out (next run):** same temple training section, `gk_goalprof.txt` present. Expect
+  `text-lookup+format` to disappear from the top rows (≈0 x/frame) and the slow-frame
+  count in `[dk] split ms` for the training windows (was 150–275 per 10 s in session
+  1) to drop. If it does NOT drop, the remainder is EE preemption (off-core) —
+  next lever is the pinning A/B in the temple, then the dkgl HUD/text capture cost.
+
+**FIX REMOVED 2026-12-01 (user decision) — text regression.** HW A/B (02:58 session,
+fix build `26bfb4ce…`): the **perf win was fully confirmed** — `text-lookup+format`
+collapsed to x0.0/frame (runs only on id change), `temple-defend-training` vanished
+from the `[goal]` top rows entirely, training windows paced at ee wall 16.66 ms with
+`display-sync` 9.4 ms. **But the hint text never appeared on screen.** Evidence:
+format ran (bracket rows exist), GUI was active, no crash, no GOAL error, and zero
+`text-emit` rows in any window (inconclusive — 0.15 ms sits below the top-14 cut —
+but consistent with `print-game-text` receiving an EMPTY string). Root cause NOT
+identified; static analysis cleared: `format (clear dest-str)` in-place semantics are
+canon (`temp-string-format` macro, gstring.gc:852; factory `*fac-tmp-str*` precedent),
+`lookup-text!` is a binary search, deftype name/type entries are valid, brackets were
+proven harmless in the 02:36 run. Remaining suspects: `'global` string held in a
+process field not surviving/behaving as expected on the Switch GOAL runtime, or a
+field/deftype subtlety the compiler accepted but the runtime lays out differently.
+- **Reverted to the instrumented build** (proven text-visible in the 02:36 session):
+  source reverted (temple method + deftype back to instrumented; comb back to
+  original; the jak2 port below fully reverted too — never deployed), rebuilt
+  deterministically → TEMA `186d2e53…` / COMBA `91f7e4c6…` / RAILA `8a73ef82…`
+  (byte-exact = the card's `*.bak-pre-textfix`), redeployed with md5-verify.
+  Card now: live = instrumented (text works, brackets still measure);
+  `*.bak-broken-textfix` = the fix builds (`26bfb4ce…`/`4f6a10b0…`/`ef65d1d5…`)
+  kept for forensics; `.bak-pre-textfix` and `.bak-pre-textprof` unchanged.
+- **If we retry**, the cheap discriminating experiments (in order):
+  1. Keep the id-check but format into `*temp-string*` (the proven destination) and
+     emit from `*temp-string*` — isolates the private `'global` string as the
+     variable; if other per-frame code trashes `*temp-string*` between frames the
+     text will flicker/show wrong content, which itself explains why the original
+     re-formats every frame.
+  2. Add `(format 0 "cache: ~S" (-> this cached-text))` debug print right after the
+     cached format to dump the string content to the run log.
+  3. Host REPL (`build-host/game/gk`) micro-test of the exact pattern: deftype with
+     a `string` field, `new 'global 'string`, `format (clear field-str)`, read back.
+- A warning comment now sits in `temple-obs.gc` method-32 pointing here before
+  anyone re-adds the cache.
+`temple-obs.gc` method-32 now wraps the two halves in `with-pc-profiler` blocks
+(`"text-lookup+format"` = lookup-text! + GOAL format into `*temp-string*`;
+`"text-emit"` = print-game-text incl. its middle-vert invisible measure pass). They
+nest under the kernel's per-process bracket, so the next `[goal]` report shows them
+as their own rows and the remainder of `temple-defend-training` self is the ctx setup
++ state checks. Bracket cost is zero when `PC_PROFILER_ENABLE` were off; it is #t,
+and the C++ side only aggregates while `gk_goalprof.txt` exists (it did in the last
+session). Remove the brackets after the read-out.
+- Host rebuild: `./build-host/goalc/goalc --game jak3 --instruction-set arm64
+  --cmd '(make-group "iso")'` → 1164 targets PASS (12.5 s). NOTE: this is NOT
+  incremental — it recompiled all .o and rewrote 129 iso files (399 MB), including
+  GAME.CGO/KERNEL.CGO. `temple-obs` links into **TEMA.DGO** (verified: the new
+  strings are in the built TEMA.DGO).
+- Deploy delta vs `sdmc:/switch/jak3/data/out/jak3/iso/`: md5-diffed all 129 rebuilt
+  files against the card — **only TEMA.DGO differs** (new `186d2e53544dbf2b77f19ec05e88fae6`
+  vs card `25515d4ce4f71c5465a219297f2d0564`). The other 128 rewrites are
+  byte-identical (deterministic build), so the deploy is a **single-file copy of
+  TEMA.DGO** with a `.bak` of the current one + md5-verify. Undeployed, waiting for
+  user confirmation.
+- **DEPLOYED** (user confirmed): live `TEMA.DGO` on the card = `186d2e53…`,
+  `TEMA.DGO.bak-pre-textprof` = the pristine original `25515d4c…` (6 220 208 B).
+  `gk_goalprof.txt` is present on the card, so the next boot logs `[goal]` rows.
+- **Process gotcha (learned the hard way):** the first backup+copy ran as separate
+  commands in one tool batch, which executes them **concurrently** — the `.bak`
+  raced the overwrite and captured the new build, and the md5-verify caught a
+  transient mixed hash. Recovery: reverted the GOAL edit, rebuilt (deterministic —
+  reproduced the original `25515d4c…` byte-for-byte, proving the build is
+  reproducible), restored the `.bak` from it, re-applied the edit and rebuilt.
+  **Rule: dependent SD file ops must be one chained command (`cp && sync && md5`).**
+- Hardware read-out for the user: play to the temple Light-Jak training with
+  `gk_goalprof.txt` present, then read the `[goal]` rows `text-lookup+format` /
+  `text-emit` in `gk_run_log.txt`. That number decides whether a text-id-format
+  cache in method-32 is worth building.
+

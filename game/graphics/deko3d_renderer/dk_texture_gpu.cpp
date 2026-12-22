@@ -519,6 +519,12 @@ uint32_t upload_bcn(dktex::Fmt fmt, uint32_t w, uint32_t h, const void* src,
   return id;
 }
 
+// FIX 175 (AI-assisted): true = keep the 32 px tall mip level (safe since deko3d patch 3).
+static bool s_bcn_full_chain = false;
+void set_bcn_full_chain(bool on) {
+  s_bcn_full_chain = on;
+}
+
 // AI-assisted: BC1/BC3 texture with the fr3's pre-baked mip chain. `mip_off[i]` is the byte
 // offset of level i inside `base` (total `size` bytes). Levels are used while they are at least
 // 4x4 (smaller BC levels are skipped: the sampler clamps to the last level) and fit in `size`.
@@ -555,7 +561,7 @@ uint32_t upload_bcn_mipped(dktex::Fmt fmt, uint32_t w, uint32_t h, const uint8_t
     if (i > 0 && (lw < 4 || lh < 4)) {
       break;
     }
-    if (i > 0 && !s_no_clamp && lh == 32 && lw >= 32) {
+    if (i > 0 && !s_no_clamp && !s_bcn_full_chain && lh == 32 && lw >= 32) {
       break;
     }
     const uint64_t b = (uint64_t)((lw + 3) / 4) * ((lh + 3) / 4) * blockBytes;

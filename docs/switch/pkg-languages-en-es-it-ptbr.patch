@@ -1,0 +1,179 @@
+diff --git a/goal_src/jak1/pc/progress-pc.gc b/goal_src/jak1/pc/progress-pc.gc
+index f26544466..e209d9e41 100644
+--- a/goal_src/jak1/pc/progress-pc.gc
++++ b/goal_src/jak1/pc/progress-pc.gc
+@@ -1126,14 +1126,18 @@
+ 								  bosnian))
+ 
+ (define *text-languages*
+-  ;; AI-assisted (user request 2026-11-23): only English + Italian.
++  ;; AI-assisted (public package 2026-12-02): English, Spanish, Italian, Portuguese (Brazil).
+   (static-text-list-array english
+-                          italian))
++                          spanish
++                          italian
++                          br-portuguese))
+ 
+ (define *subtitle-languages*
+-  ;; AI-assisted (user request 2026-11-23): only English + Italian.
++  ;; AI-assisted (public package 2026-12-02): English, Spanish, Italian, Portuguese (Brazil).
+   (static-text-list-array english
+-                          italian))
++                          spanish
++                          italian
++                          br-portuguese))
+ 
+ ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
+ ;;  DYNAMIC MENU THINGS
+@@ -2236,9 +2240,9 @@
+                    (set! (-> (the-as (pointer symbol) (-> options (-> obj option-index) value-to-modify))) 'aspect4x3))
+                   (((game-option-type language))
+                    ;; language selection. if not on first language, go back. if on first language, go to last.
+-                   ;; AI-assisted (user request 2026-11-23): only English (0) <-> Italian (4).
++                   ;; AI-assisted (public package 2026-12-02): ISO languages English (0) / Spanish (3) / Italian (4).
+                    (set! (-> (the-as (pointer int64) (-> options (-> obj option-index) value-to-modify)))
+-                         (if (= (the-as int (-> (the-as (pointer uint64) (-> options (-> obj option-index) value-to-modify)))) 4) 0 4))
++                         (case (the-as int (-> (the-as (pointer uint64) (-> options (-> obj option-index) value-to-modify)))) ((3) 0) ((4) 3) (else 4)))
+                    ;; language was updated.
+                    (set! (-> obj language-transition) #t)
+                    (set! (-> obj language-direction) #t)
+@@ -2323,9 +2327,9 @@
+                    (set! (-> (the-as (pointer symbol) (-> options (-> obj option-index) value-to-modify))) 'aspect16x9))
+                   (((game-option-type language))
+                    ;; same thing as before. if at last, go to first. otherwise, keep going forward.
+-                   ;; AI-assisted (user request 2026-11-23): only English (0) <-> Italian (4).
++                   ;; AI-assisted (public package 2026-12-02): ISO languages English (0) / Spanish (3) / Italian (4).
+                    (set! (-> (the-as (pointer int64) (-> options (-> obj option-index) value-to-modify)))
+-                         (if (= (the-as int (-> (the-as (pointer uint64) (-> options (-> obj option-index) value-to-modify)))) 4) 0 4))
++                         (case (the-as int (-> (the-as (pointer uint64) (-> options (-> obj option-index) value-to-modify)))) ((0) 3) ((3) 4) (else 0)))
+                    (set! (-> obj language-transition) #t)
+                    (set! (-> obj language-direction) #f)
+                    (set! sound? #t))
+diff --git a/goal_src/jak2/pc/progress/progress-static-pc.gc b/goal_src/jak2/pc/progress/progress-static-pc.gc
+index 63c5bb174..4ec7e1701 100644
+--- a/goal_src/jak2/pc/progress/progress-static-pc.gc
++++ b/goal_src/jak2/pc/progress/progress-static-pc.gc
+@@ -386,12 +386,15 @@ This gives us more freedom to write code how we want.
+       :name (text-id progress-sound-subtitle-language)
+       :items (new 'static 'boxed-array :type text-id
+                   (text-id language-name-english)
+-                  (text-id language-name-italian))
+-      ;; AI-assisted (user request 2026-11-23): only English + Italian. The carousel
+-      ;; position is no longer the language id: 0 = english (0), 1 = italian (4).
+-      :get-item-index-fn (lambda () (if (= (the-as int (-> *pc-settings* subtitle-language)) 4) 1 0))
++                  (text-id language-name-spanish)
++                  (text-id language-name-italian)
++                  (text-id language-name-br-portuguese))
++      ;; AI-assisted (public package 2026-12-02): English, Spanish, Italian, Portuguese (Brazil).
++      ;; Carousel position -> language id: 0 = english (0), 1 = spanish (3), 2 = italian (4),
++      ;; 3 = br-portuguese (14).
++      :get-item-index-fn (lambda () (case (the-as int (-> *pc-settings* subtitle-language)) ((3) 1) ((4) 2) ((14) 3) (else 0)))
+       :on-confirm (lambda ((ui-index int) (the-progress progress))
+-        (let ((index (if (= ui-index 1) 4 0)))
++        (let ((index (case ui-index ((1) 3) ((2) 4) ((3) 14) (else 0))))
+           (set! (-> *pc-settings* subtitle-language) (the-as pc-language index))
+           (set! (-> *setting-control* user-default subtitle-language) (the-as language-enum index))
+           (pc-settings-save)))))
+@@ -401,12 +404,13 @@ This gives us more freedom to write code how we want.
+       :name (text-id progress-sound-language)
+       :items (new 'static 'boxed-array :type text-id
+                   (text-id language-name-english)
++                  (text-id language-name-spanish)
+                   (text-id language-name-italian))
+-      ;; AI-assisted (user request 2026-11-23): only English + Italian. The carousel
+-      ;; position is no longer the language id: 0 = english (0), 1 = italian (4).
+-      :get-item-index-fn (lambda () (if (= (the-as int (-> *setting-control* user-default language)) 4) 1 0))
++      ;; AI-assisted (public package 2026-12-02): voices exist only for the ISO languages, so
++      ;; English, Spanish, Italian. Position -> id: 0 = english (0), 1 = spanish (3), 2 = italian (4).
++      :get-item-index-fn (lambda () (case (the-as int (-> *setting-control* user-default language)) ((3) 1) ((4) 2) (else 0)))
+       :on-confirm (lambda ((ui-index int) (the-progress progress))
+-        (let ((index (if (= ui-index 1) 4 0)))
++        (let ((index (case ui-index ((1) 3) ((2) 4) (else 0))))
+           (let ((lang (the-as language-enum index)))
+             (set! (-> *setting-control* user-default language) lang)
+             (set! (-> *setting-control* user-current language) lang)
+@@ -424,12 +428,15 @@ This gives us more freedom to write code how we want.
+       :name (text-id progress-text-language)
+       :items (new 'static 'boxed-array :type text-id
+                   (text-id language-name-english)
+-                  (text-id language-name-italian))
+-      ;; AI-assisted (user request 2026-11-23): only English + Italian. The carousel
+-      ;; position is no longer the language id: 0 = english (0), 1 = italian (4).
+-      :get-item-index-fn (lambda () (if (= (the-as int (-> *pc-settings* text-language)) 4) 1 0))
++                  (text-id language-name-spanish)
++                  (text-id language-name-italian)
++                  (text-id language-name-br-portuguese))
++      ;; AI-assisted (public package 2026-12-02): English, Spanish, Italian, Portuguese (Brazil).
++      ;; Carousel position -> language id: 0 = english (0), 1 = spanish (3), 2 = italian (4),
++      ;; 3 = br-portuguese (14).
++      :get-item-index-fn (lambda () (case (the-as int (-> *pc-settings* text-language)) ((3) 1) ((4) 2) ((14) 3) (else 0)))
+       :on-confirm (lambda ((ui-index int) (the-progress progress))
+-        (let ((index (if (= ui-index 1) 4 0)))
++        (let ((index (case ui-index ((1) 3) ((2) 4) ((3) 14) (else 0))))
+           (set! (-> *pc-settings* text-language) (the-as pc-language index))
+           ;; NOTE - this doesn't actually work (naughty dog tried it too in their progress code)
+           (load-level-text-files (the-as int (-> *pc-settings* text-language)))
+diff --git a/goal_src/jak3/pc/progress/progress-static-pc.gc b/goal_src/jak3/pc/progress/progress-static-pc.gc
+index 2a70d69be..346fa09cd 100644
+--- a/goal_src/jak3/pc/progress/progress-static-pc.gc
++++ b/goal_src/jak3/pc/progress/progress-static-pc.gc
+@@ -509,12 +509,15 @@ This gives us more freedom to write code how we want.
+       :name (text-id progress-subtitle-language)
+       :items (new 'static 'boxed-array :type text-id
+                   (text-id progress-language-english)
+-                  (text-id progress-language-italian))
+-      ;; AI-assisted (user request 2026-11-23): only English + Italian. The carousel
+-      ;; position is no longer the language id: 0 = english (0), 1 = italian (4).
+-      :get-item-index-fn (lambda () (if (= (the-as int (-> *pc-settings* subtitle-language)) 4) 1 0))
++                  (text-id progress-language-spanish)
++                  (text-id progress-language-italian)
++                  (text-id language-name-br-portuguese))
++      ;; AI-assisted (public package 2026-12-02): English, Spanish, Italian, Portuguese (Brazil).
++      ;; Carousel position -> language id: 0 = english (0), 1 = spanish (3), 2 = italian (4),
++      ;; 3 = br-portuguese (16).
++      :get-item-index-fn (lambda () (case (the-as int (-> *pc-settings* subtitle-language)) ((3) 1) ((4) 2) ((16) 3) (else 0)))
+       :on-confirm (lambda ((ui-index int) (the-progress progress))
+-        (let ((index (if (= ui-index 1) 4 0)))
++        (let ((index (case ui-index ((1) 3) ((2) 4) ((3) 16) (else 0))))
+           (set! (-> *pc-settings* subtitle-language) (the-as pc-language index))
+           (set! (-> *setting-control* user-default subtitle-language) (the-as language-enum index))
+           (pc-settings-save)))))
+@@ -524,12 +527,13 @@ This gives us more freedom to write code how we want.
+       :name (text-id progress-audio-language)
+       :items (new 'static 'boxed-array :type text-id
+                   (text-id progress-language-english)
++                  (text-id progress-language-spanish)
+                   (text-id progress-language-italian))
+-      ;; AI-assisted (user request 2026-11-23): only English + Italian. The carousel
+-      ;; position is no longer the language id: 0 = english (0), 1 = italian (4).
+-      :get-item-index-fn (lambda () (if (= (the-as int (-> *setting-control* user-default audio-language)) 4) 1 0))
++      ;; AI-assisted (public package 2026-12-02): voices exist only for the ISO languages, so
++      ;; English, Spanish, Italian. Position -> id: 0 = english (0), 1 = spanish (3), 2 = italian (4).
++      :get-item-index-fn (lambda () (case (the-as int (-> *setting-control* user-default audio-language)) ((3) 1) ((4) 2) (else 0)))
+       :on-confirm (lambda ((ui-index int) (the-progress progress))
+-        (let ((index (if (= ui-index 1) 4 0)))
++        (let ((index (case ui-index ((1) 3) ((2) 4) (else 0))))
+           (let ((lang (the-as language-enum index)))
+             (set! (-> *setting-control* user-default audio-language) lang)
+             (set! (-> *setting-control* user-current audio-language) lang)
+@@ -557,12 +561,15 @@ This gives us more freedom to write code how we want.
+       :name (text-id progress-text-language)
+       :items (new 'static 'boxed-array :type text-id
+                   (text-id progress-language-english)
+-                  (text-id progress-language-italian))
+-      ;; AI-assisted (user request 2026-11-23): only English + Italian. The carousel
+-      ;; position is no longer the language id: 0 = english (0), 1 = italian (4).
+-      :get-item-index-fn (lambda () (if (= (the-as int (-> *pc-settings* text-language)) 4) 1 0))
++                  (text-id progress-language-spanish)
++                  (text-id progress-language-italian)
++                  (text-id language-name-br-portuguese))
++      ;; AI-assisted (public package 2026-12-02): English, Spanish, Italian, Portuguese (Brazil).
++      ;; Carousel position -> language id: 0 = english (0), 1 = spanish (3), 2 = italian (4),
++      ;; 3 = br-portuguese (16).
++      :get-item-index-fn (lambda () (case (the-as int (-> *pc-settings* text-language)) ((3) 1) ((4) 2) ((16) 3) (else 0)))
+       :on-confirm (lambda ((ui-index int) (the-progress progress))
+-        (let ((index (if (= ui-index 1) 4 0)))
++        (let ((index (case ui-index ((1) 3) ((2) 4) ((3) 16) (else 0))))
+           (set! (-> *setting-control* user-default language) (the-as language-enum index))
+           (set! (-> *pc-settings* text-language) (the-as pc-language index))
+           ;; NOTE - this doesn't actually work (naughty dog tried it too in their progress code)

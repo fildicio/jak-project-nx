@@ -5,6 +5,7 @@
 // DK_HOST_REPLAY: test/test_dk_sprite_replay.cpp compiles this file on the Mac.
 #if defined(__SWITCH__) || defined(DK_HOST_REPLAY)
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <map>
 #include <vector>
@@ -13,6 +14,7 @@
 #include "common/dma/gs.h"
 #include "common/versions/versions.h"  // J3 (jak3 bringup): set_game corner-order pick
 
+#include "game/graphics/deko3d_renderer/PipelineTable.h"
 #include "game/graphics/deko3d_renderer/TFragmentDk.h"
 #include "game/graphics/deko3d_renderer/dk_buffer_pool.h"
 #include "game/graphics/opengl_renderer/sprite/sprite_common.h"
@@ -47,6 +49,8 @@ LookupFn s_lookup = nullptr;
 bool s_logged_mode3 = false;  // FIX 142 probe: first rendermode-3 sprite dump is one-shot
 u64 s_mode3_total = 0;        // FIX 142 probe: cumulative rendermode-3 sprites since boot
 float s_near_fade_end = 0.f;  // #17: 0 = off (GL behaviour)
+LowresMode s_lowres = LowresMode::Off;  // FIX 177
+int s_lowres_h = 0;  // 0 = by screen
 AnimFn s_anim = nullptr;      // T125: PC_PORT imm-12 -> texture animator
 GlowFn s_glow = nullptr;      // T126: jak2 glow section -> GL GlowRenderer via dkgl
 DistortFn s_distort = nullptr;  // T127: jak2 distort section -> GL distorter via dkgl
@@ -588,6 +592,167 @@ u64 mode3_total() {
   return s_mode3_total;  // FIX 142 probe: cumulative rendermode-3 sprites since boot
 }
 
+// ---- FIX 177 (AI-assisted): 540p particle layer, CPU half ----
+void set_lowres(LowresMode mode) {
+  s_lowres = mode;
+}
+LowresMode lowres_mode() {
+  return s_lowres;
+}
+void set_lowres_height(int h) {
+  s_lowres_h = h;
+}
+int lowres_height(int fb_h) {
+  if (s_lowres_h > 0) {
+    return s_lowres_h;
+  }
+  return fb_h > 720 ? 540 : 360;
+}
+
+namespace {
+struct V4 {
+  float x, y, z, w;
+};
+V4 mat_mul(const float* m, float x, float y, float z) {
+  auto row = [&](int i) { return m[12 + i] + m[i] * x + m[4 + i] * y + m[8 + i] * z; };
+  return {row(0), row(1), row(2), row(3)};
+}
+}  // namespace
+
+float sprite_cover(const SpriteVertParams& p, const Vertex* verts) {
+  const Vertex& v = verts[0];
+  const uint16_t mode = v.info[3];
+  if (mode != 1 && mode != 3) {
+    return 0.f;
+  }
+  constexpr float kYScale = 512.f / 448.f;
+  const float pfog0 = p.consts0[0];
+  const float *pos = v.xyz_sx, *quat = v.quat_sy;
+  const float sx = v.xyz_sx[3], sy = v.quat_sy[3];
+  float cx[4], cy[4];         // corners in strip order, PS2 screen units
+  float ext_x = 0, ext_y = 0;  // near-fade box, as in the shader
+  if (mode == 1) {
+    const V4 t = mat_mul(p.camera, pos[0], pos[1], pos[2]);
+    if (t.w == 0.f) {
+      return 0.f;
+    }
+    const float q = pfog0 / t.w;
+    const float z = t.z * q + p.hvdf_offset[2];
+    if (!(z >= 0.f && z <= 16777216.f)) {
+      return 0.f;
+    }
+    const float x0 = t.x * q + p.hvdf_offset[0], y0 = t.y * q + p.hvdf_offset[1];
+    const float min_scale = p.consts0[3], max_scale = p.consts1[0];
+    const float sc_y = std::min(std::max(sy * q, min_scale), max_scale);
+    const float sc_x = std::min(std::max(sx * q, min_scale), max_scale);
+    const float ang = quat[2] * p.consts1[1];
+    const float sn = std::sin(ang), cs = std::cos(ang);
+    const float ax = (p.basis_x[0] * cs - p.basis_y[0] * sn) * sc_x;
+    const float ay = (p.basis_x[1] * cs - p.basis_y[1] * sn) * sc_x;
+    const float bx = (p.basis_x[0] * sn + p.basis_y[0] * cs) * sc_y;
+    const float by = (p.basis_x[1] * sn + p.basis_y[1] * cs) * sc_y;
+    for (int i = 0; i < 4; i++) {
+      const float* xy = p.xy_array[std::min(verts[i].info[2] + (v.flags_matrix[0] & 15), 7)];
+      const float dx = ax * xy[0] + bx * xy[1], dy = ay * xy[0] + by * xy[1];
+      ext_x = std::max(ext_x, std::fabs(dx));
+      ext_y = std::max(ext_y, std::fabs(dy));
+      cx[i] = x0 + dx;
+      cy[i] = y0 + dy;
+    }
+  } else {
+    const float x = quat[0], y = quat[1], z = quat[2];
+    const float r = std::sqrt(std::fabs(1.f - (x * x + y * y + z * z)));
+    const float c0[3] = {1 - 2 * (y * y + z * z), 2 * (x * y + z * r), 2 * (x * z - y * r)};
+    const float c1[3] = {2 * (x * y - z * r), 1 - 2 * (x * x + z * z), 2 * (y * z + x * r)};
+    const float c2[3] = {2 * (x * z + y * r), 2 * (y * z - x * r), 1 - 2 * (x * x + y * y)};
+    auto project = [&](const float* off, float* ox, float* oy) {
+      float w[3];
+      for (int k = 0; k < 3; k++) {
+        w[k] = pos[k] + c0[k] * off[0] * sx + c1[k] * off[1] + c2[k] * off[2] * sy;
+      }
+      const V4 t = mat_mul(p.camera, w[0], w[1], w[2]);
+      if (!(-t.w > 0.f)) {
+        return false;  // the shader negates the transform: clipped when that w is not positive
+      }
+      const float q = pfog0 / t.w;
+      *ox = t.x * q + p.hvdf_offset[0];
+      *oy = t.y * q + p.hvdf_offset[1];
+      return true;
+    };
+    const float zero[4] = {0, 0, 0, 0};
+    float mx, my;
+    if (!project(zero, &mx, &my)) {
+      return 0.f;
+    }
+    for (int i = 0; i < 4; i++) {
+      if (!project(p.xyz_array[verts[i].info[2] & 3], &cx[i], &cy[i])) {
+        return 0.f;
+      }
+      ext_x = std::max(ext_x, std::fabs(cx[i] - mx));
+      ext_y = std::max(ext_y, std::fabs(cy[i] - my));
+    }
+  }
+  const float fade_end = p.consts1[3];
+  if (fade_end > 0.f && (ext_x / 256.f) * (ext_y / 128.f * kYScale) >= fade_end) {
+    return 0.f;  // the shader collapses it
+  }
+  float lo_x = 1e9f, hi_x = -1e9f, lo_y = 1e9f, hi_y = -1e9f;
+  for (int i = 0; i < 4; i++) {
+    cx[i] = (cx[i] - 2048.f) / 256.f;
+    cy[i] = (cy[i] - 2048.f) / 128.f * kYScale;
+    lo_x = std::min(lo_x, cx[i]);
+    hi_x = std::max(hi_x, cx[i]);
+    lo_y = std::min(lo_y, cy[i]);
+    hi_y = std::max(hi_y, cy[i]);
+  }
+  const float box = (hi_x - lo_x) * (hi_y - lo_y);
+  const float vis_x = std::min(hi_x, 1.f) - std::max(lo_x, -1.f);
+  const float vis_y = std::min(hi_y, 1.f) - std::max(lo_y, -1.f);
+  if (!(box > 0.f) || !(vis_x > 0.f) || !(vis_y > 0.f)) {
+    return 0.f;
+  }
+  // a rotated quad fills only part of its box
+  const float quad = std::fabs((cx[1] - cx[0]) * (cy[2] - cy[0]) - (cy[1] - cy[0]) * (cx[2] - cx[0]));
+  return vis_x * vis_y / 4.f * std::min(quad / box, 1.f);
+}
+
+bool lowres_eligible(const DrawCmd& c) {
+  const auto b = (dkpipe::Blend)c.blend;
+  return !c.hud && !c.depth_write &&
+         (b == dkpipe::Blend::StdAlpha || b == dkpipe::Blend::PremulAdd ||
+          b == dkpipe::Blend::Fix128Add);
+}
+
+LowresRun pick_lowres_run(const std::vector<DrawCmd>& draws) {
+  LowresRun best, cur;
+  for (size_t i = 0; i < draws.size(); i++) {
+    if (!lowres_eligible(draws[i])) {
+      cur = LowresRun();
+      continue;
+    }
+    if (cur.count == 0) {
+      cur.first = i;
+    }
+    cur.count++;
+    cur.cover += draws[i].cover;
+    if (best.count == 0 || cur.cover >= best.cover) {
+      best = cur;
+    }
+  }
+  return best;
+}
+
+bool lowres_pays(float cover, int fb_w, int fb_h, bool was_on) {
+  if (fb_w <= 0 || fb_h <= lowres_height(fb_h)) {
+    return false;
+  }
+  const float s = (float)lowres_height(fb_h) / (float)fb_h;
+  const float ratio = s * s;                    // layer pixels / frame pixels
+  const float saved = cover * (1.f - ratio);    // in full screens of pixels
+  const float cost = 1.f + ratio;               // blend back + depth copy
+  return saved > cost * (was_on ? 0.7f : 1.f);
+}
+
 void build_frame() {
   s_frame = FrameDraws();
   if (s_batches.empty()) {
@@ -636,6 +801,12 @@ void build_frame() {
     c.clamp_s = st.clamp_s;
     c.clamp_t = st.clamp_t;
     c.filt = st.filt;
+    c.hud = b.hud;
+    if (s_lowres != LowresMode::Off && lowres_eligible(c)) {  // FIX 177
+      for (uint32_t i = 0; i + 4 < b.idx_count; i += 5) {
+        c.cover += sprite_cover(s_params, &s_verts[s_idx[b.idx_first + i]]);
+      }
+    }
     // GL flush_sprites: world sprites alpha_min 0.016; HUD uses aref + AFAIL second pass.
     c.frag_gpu = frag_params(ring, b.hud ? st.alpha_min : 0.016f, 10.f);
     if (c.frag_gpu == 0) {

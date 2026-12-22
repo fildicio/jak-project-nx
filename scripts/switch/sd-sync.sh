@@ -3,6 +3,8 @@
 # into the repo, deploys the newest jak1 NRO if it changed, keeps the dk flag files,
 # re-arms the replay dump only if none was captured yet, then ejects.
 # Usage: scripts/switch/sd-sync.sh [path/to/gk.nro]
+# Language rule (AI_ROLES.md): this card is the EN+IT build. If the public 4-language patch
+# is currently applied in goal_src, git checkout HEAD -- goal_src and recompile first.
 set -e
 SD="/Volumes/SWITCH SD/switch/jak1"
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"

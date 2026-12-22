@@ -523,6 +523,9 @@ void Tie3::setup_tree(int idx,
     tree.tod_valid = true;
     gfx::g_tod_recomputed++;
   }
+  // FIX 178 (AI-assisted): setup can run without a draw (Switch setup-only master), so give
+  // unit 0 back here; the draw path selects its own units again.
+  glActiveTexture(GL_TEXTURE0);
   const double fx_tod_ms = fx_tod_timer.getMs();
   gfx::g_tod_recompute_ms += fx_tod_ms;
 

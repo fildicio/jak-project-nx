@@ -440,6 +440,10 @@ void dkImageLayoutInitialize(DkImageLayout* obj, DkImageLayoutMaker const* maker
 			uint32_t heightAndHalf = actualHeight + actualHeight/2;
 			uint32_t heightAndHalfInGobs = (heightAndHalf + 7) / 8; // remember, one gob is 8 rows tall
 			obj->m_tileH = pickTileSize(heightAndHalfInGobs);
+			// jak-switch patch 3: the 1.5x pick gives 6-8 row images a 2-gob tile, but
+			// calcLevelOffset() sizes level 0 with the shrunk 1-gob tile. The copy engine then
+			// wrote past level 0, into mip 1 or the next image. Use the shrunk tile everywhere.
+			obj->m_tileH = adjustTileSize(obj->m_tileH, 8, actualHeight);
 		}
 		else if (obj->m_dimsPerLayer == 3)
 		{

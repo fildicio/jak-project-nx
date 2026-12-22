@@ -145,8 +145,17 @@ std::atomic<float> s_dk_pmode_alp{1.f};  // GOAL set_pmode_alp (EE thread), read
 // after the dkgl rows A-I passed on HW), so every opt-in pass file counts as present for
 // them and there is no OpenGL opt-out (gfx.cpp). jak3 keeps the per-pass opt-in files
 // until it renders right.
+// FIX 170 (AI-assisted): jak3's base deko3d boot (gk_dk3d + gk_dkload + gk_dktfrag) is now
+// always on too. The public jak3.zip of 2026-11-30 shipped without the three empty flag
+// files, so players silently fell back to the GL path: black (untextured) buildings that a
+// restart sometimes fixed, and fps drops in Haven/Spargus (reporter log: zero [dk] lines).
 bool dk_pass_on(GameVersion version, const char* file) {
   if (version == GameVersion::Jak1 || version == GameVersion::Jak2) {
+    return true;
+  }
+  if (version == GameVersion::Jak3 &&
+      (strcmp(file, "gk_dk3d.txt") == 0 || strcmp(file, "gk_dkload.txt") == 0 ||
+       strcmp(file, "gk_dktfrag.txt") == 0)) {
     return true;
   }
   char path[96];
@@ -868,6 +877,33 @@ bool dktfrag_present() {
   return dk_pass_on(g_game_version, "gk_dktfrag.txt");
 }
 
+// FIX 177 (AI-assisted): heavy particle frames (explosions, the jak1 scarecrow smash) drawn in a
+// low-res layer: 360p in handheld, 540p docked. jak3 and jak1 (FIX 178).
+// gk_dk_fullsprite.txt = off. gk_dk_spriteres.txt = use the layer on every frame with
+// particles; it may hold another height (180-1000) for HW A/B without a rebuild.
+static void setup_lowres_particles() {
+  const char* game = game_version_names[g_game_version];
+  char path[96];
+  snprintf(path, sizeof(path), "sdmc:/switch/%s/gk_dk_fullsprite.txt", game);
+  auto lowres =
+      access(path, F_OK) == 0 ? dksprite::LowresMode::Off : dksprite::LowresMode::Auto;
+  snprintf(path, sizeof(path), "sdmc:/switch/%s/gk_dk_spriteres.txt", game);
+  if (FILE* f = lowres == dksprite::LowresMode::Off ? nullptr : fopen(path, "r")) {
+    lowres = dksprite::LowresMode::Always;
+    int v = 0;
+    if (fscanf(f, "%d", &v) == 1 && v >= 180 && v <= 1000) {
+      dksprite::set_lowres_height(v);
+    }
+    fclose(f);
+  }
+  dksprite::set_lowres(lowres);
+  switch_run_logf("[dk] %s low-res particles %s (handheld %dp, docked %dp)", game,
+                  lowres == dksprite::LowresMode::Off      ? "OFF (gk_dk_fullsprite.txt)"
+                  : lowres == dksprite::LowresMode::Always ? "ALWAYS (gk_dk_spriteres.txt)"
+                                                           : "AUTO",
+                  dksprite::lowres_height(720), dksprite::lowres_height(1080));
+}
+
 void dk_loader_start() {
   dkglcensus::install();
   // T51 breadcrumbs: the T49 run froze silently inside this function.
@@ -954,6 +990,9 @@ void dk_loader_start() {
       dksprite::set_near_fade(sprite_fade ? 1.0f : 0.f);
       switch_run_logf("[dk] sprite near fade %s",
                       sprite_fade ? "ON" : "OFF (gk_dk_nospritefade.txt)");
+      if (s_dk_sprite) {
+        setup_lowres_particles();  // FIX 178: scarecrow smash
+      }
       snprintf(path, sizeof(path), "sdmc:/switch/%s/gk_nodirect.txt",
                game_version_names[g_game_version]);
       s_dk_direct = s_dk_sprite && g_game_version == GameVersion::Jak1 && access(path, F_OK) != 0;
@@ -1077,9 +1116,25 @@ void dk_loader_start() {
         snprintf(path, sizeof(path), "sdmc:/switch/%s/gk_dk_nospritefade.txt",
                  game_version_names[g_game_version]);
         const bool sprite_fade = access(path, F_OK) != 0;
-        dksprite::set_near_fade(sprite_fade ? 1.0f : 0.f);
-        switch_run_logf("[dk] jak3 sprite near fade %s",
-                        sprite_fade ? "ON" : "OFF (gk_dk_nospritefade.txt)");
+        // FIX 171 (AI-assisted): b570 was still 1.2-3.7 ms/frame with the full-screen (1.0)
+        // threshold. 0.6 fades a sprite from ~21% of the screen and drops it at 60%: the big
+        // near-camera dust/smoke quads that cost the most fill. gk_dk_spritefade.txt may hold
+        // another end value (0.1-1.0) for HW A/B without a rebuild.
+        float fade_end = 0.6f;
+        snprintf(path, sizeof(path), "sdmc:/switch/%s/gk_dk_spritefade.txt",
+                 game_version_names[g_game_version]);
+        if (FILE* f = fopen(path, "r")) {
+          float v = 0.f;
+          if (fscanf(f, "%f", &v) == 1 && v >= 0.1f && v <= 1.0f) {
+            fade_end = v;
+          }
+          fclose(f);
+        }
+        dksprite::set_near_fade(sprite_fade ? fade_end : 0.f);
+        switch_run_logf("[dk] jak3 sprite near fade %s (end %.2f)",
+                        sprite_fade ? "ON" : "OFF (gk_dk_nospritefade.txt)",
+                        sprite_fade ? fade_end : 0.f);
+        setup_lowres_particles();  // FIX 177
       }
       dkdev::set_world_recorder(record_jak3_dkgl);
       switch_run_logf("[dk] jak3 dkgl world ON (%d buckets, native world %s, gpu profiler %s, "

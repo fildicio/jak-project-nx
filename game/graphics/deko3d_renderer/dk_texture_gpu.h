@@ -86,6 +86,8 @@ uint32_t upload_bcn(dktex::Fmt fmt, uint32_t w, uint32_t h, const void* src, uin
 // AI-assisted: BC1/BC3 with the pre-baked mip chain (mip_off[i] = byte offset of level i in base).
 uint32_t upload_bcn_mipped(dktex::Fmt fmt, uint32_t w, uint32_t h, const uint8_t* base,
                            uint32_t size, const uint32_t* mip_off, uint32_t mip_n);
+// FIX 175 (AI-assisted): upload_bcn_mipped keeps 32 px tall mip levels when on (default off).
+void set_bcn_full_chain(bool on);
 
 // Bump the level ref-count of a live texture (the same "second level loads the
 // same tex without re-uploading" semantics as dktex::TextureStore::add_level_ref).

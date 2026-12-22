@@ -468,6 +468,7 @@ if(NINTENDO_SWITCH)
                     etie.vert etie.frag etie_base.vert etie_base.frag
                     merc2.vert merc2.frag
                     sprite3.vert sprite3.frag sprite3_ez.frag
+                    sprite_lowres.vert sprite_lowres_depth.frag sprite_lowres_comp.frag
                     direct.vert direct.frag
                     eye.vert eye.frag
                     ocean_common.vert ocean_common.frag

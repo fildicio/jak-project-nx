@@ -13,6 +13,8 @@
 //   merc_dump <file.fr3>                     list every model (one line each)
 //   merc_dump <file.fr3> <substr> [substr..] full dump of the models whose name contains a substr
 //   merc_dump <file.fr3> --tex               texture census of the level (format x size x mips)
+//   merc_dump <file.fr3> --world             index count per texture over tfrag/tie/shrub draws
+//   merc_dump <file.fr3> --raw <out-file>    all textures: header line + full payload each
 #include <algorithm>
 #include <cstring>
 #include <map>
@@ -140,6 +142,73 @@ int main(int argc, char** argv) {
     for (const auto& kv : census) {
       fmt::print("  {:4} {}\n", kv.second, kv.first);
     }
+    return 0;
+  }
+
+  if (argc >= 3 && std::strcmp(argv[2], "--world") == 0) {
+    std::map<std::string, u32> use;
+    auto add = [&](const char* what, s32 tex, u32 n) {
+      if (tex >= 0 && tex < (s32)level.textures.size()) {
+        const auto& t = level.textures[tex];
+        use[fmt::format("{} {}/{} t{}", what, t.debug_tpage_name, t.debug_name, tex)] += n;
+      }
+    };
+    for (const auto& tree : level.tfrag_trees[0]) {
+      for (const auto& d : tree.draws) {
+        u32 n = 0;
+        for (const auto& r : d.runs) {
+          n += r.length;
+        }
+        add("tfrag", d.tree_tex_id, n);
+      }
+    }
+    for (const auto& tree : level.tie_trees[0]) {
+      for (const auto& d : tree.static_draws) {
+        u32 n = 0;
+        for (const auto& r : d.runs) {
+          n += r.length;
+        }
+        add("tie", d.tree_tex_id, n);
+      }
+    }
+    for (const auto& tree : level.shrub_trees) {
+      for (const auto& d : tree.static_draws) {
+        add("shrub", d.tree_tex_id, d.num_indices);
+      }
+    }
+    // tie draws per category (tie_cat 3+ = TRANS/WATER families, drawn through dkgl on Switch)
+    for (size_t ti = 0; ti < level.tie_trees[0].size(); ti++) {
+      const auto& tree = level.tie_trees[0][ti];
+      for (int c = 0; c < tfrag3::kNumTieCategories; c++) {
+        const u32 n = tree.category_draw_indices[c + 1] - tree.category_draw_indices[c];
+        if (n) {
+          fmt::print("tie_cat tree={} cat={} draws={}\n", ti, c, n);
+        }
+      }
+    }
+    for (const auto& kv : use) {
+      fmt::print("{:8} {}\n", kv.second, kv.first);
+    }
+    return 0;
+  }
+
+  if (argc >= 4 && std::strcmp(argv[2], "--raw") == 0) {
+    FILE* fp = std::fopen(argv[3], "wb");
+    if (!fp) {
+      fmt::print("cannot write {}\n", argv[3]);
+      return 1;
+    }
+    for (size_t i = 0; i < level.textures.size(); i++) {
+      const auto& t = level.textures[i];
+      const bool bcn = t.format != tfrag3::TEXTURE_FMT_RGBA;
+      const size_t bytes = bcn ? t.bcn_data.size() : t.data.size() * sizeof(t.data[0]);
+      const std::string head =
+          fmt::format("{} {}/{} {} {} {} {} {}\n", i, t.debug_tpage_name, t.debug_name, t.w, t.h,
+                      fmt_name(t.format), mip_count(t), bytes);
+      std::fwrite(head.data(), 1, head.size(), fp);
+      std::fwrite(bcn ? (const void*)t.bcn_data.data() : (const void*)t.data.data(), 1, bytes, fp);
+    }
+    std::fclose(fp);
     return 0;
   }
 

@@ -165,6 +165,8 @@ struct DrawCmd {
   bool depth_write = false;
   uint8_t blend = 0;
   bool clamp_s = false, clamp_t = false, filt = false;
+  bool hud = false;    // HUD icon: always full resolution
+  float cover = 0.f;   // FIX 177: estimated screens' worth of pixels (0 when low-res is off)
 };
 
 struct FrameDraws {
@@ -249,6 +251,31 @@ u64 mode3_total();  // FIX 142 probe: cumulative rendermode-3 sprites since boot
 // #17 (AI-assisted): world 2D sprites fade out as their screen box grows towards
 // screen_frac_end (1 = the whole screen) and are skipped beyond it. 0 = off (GL behaviour).
 void set_near_fade(float screen_frac_end);
+
+// ---- FIX 177 (AI-assisted): low-res particle layer (jak3) ----
+// Heavy particle frames (explosions, desert dust) are drawn into a transparent low-res layer that is
+// blended over the full-res frame. The layer has a fixed cost (depth copy + blend back), so it is
+// only used when the estimated particle coverage is large enough to win that back.
+enum class LowresMode { Off, Auto, Always };
+void set_lowres(LowresMode mode);
+LowresMode lowres_mode();
+// 0 (default) = by screen: 360 in handheld (720p), 540 docked (1080p). Else a fixed height.
+void set_lowres_height(int h);
+int lowres_height(int fb_h);
+// Fraction of the screen one sprite covers (CPU copy of sprite3.vert's corner maths, clipped to
+// the screen, near fade included). verts = the sprite's 4 vertices.
+float sprite_cover(const SpriteVertParams& p, const Vertex* verts);
+// Draws that a separate layer reproduces: no HUD, no depth write, alpha or additive blend.
+bool lowres_eligible(const DrawCmd& c);
+struct LowresRun {
+  size_t first = 0, count = 0;
+  float cover = 0.f;
+};
+// The contiguous run of eligible draws with the most coverage. One run = one blend back, and the
+// draw order against the full-res draws around it stays the game's.
+LowresRun pick_lowres_run(const std::vector<DrawCmd>& draws);
+// Does the layer save more pixels than it costs? was_on lowers the bar (no flip-flop).
+bool lowres_pays(float cover, int fb_w, int fb_h, bool was_on);
 
 // Switch only: records frame_draws() into the frame command buffer (dk_sprite_record.cpp).
 void record_world(int fb_w, int fb_h);

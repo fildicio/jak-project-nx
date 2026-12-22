@@ -8,6 +8,7 @@
 
 #include "common/common_types.h"
 
+#include "game/graphics/deko3d_renderer/PipelineTable.h"
 #include "game/graphics/deko3d_renderer/SpriteDk.h"
 
 #include "gtest/gtest.h"
@@ -211,4 +212,92 @@ TEST(SpriteReplay, SpriteWalkRunsAfterTheLoopJak1) {
   EXPECT_FALSE(dksprite::capture_stats().ran);
   EXPECT_FALSE(dksprite::capture_stats().bad);
   EXPECT_EQ(dksprite::capture_stats().uploads, 2u);
+}
+
+// ---- FIX 177 (AI-assisted): 540p particle layer, CPU half ----
+namespace {
+dksprite::DrawCmd lr_draw(dkpipe::Blend b, float cover) {
+  dksprite::DrawCmd c;
+  c.blend = (uint8_t)b;
+  c.cover = cover;
+  return c;
+}
+
+// camera = identity rotation with w = 1, pfog0 = 1: sprite position is the PS2 screen position
+dksprite::SpriteVertParams lr_params() {
+  dksprite::SpriteVertParams p = {};
+  p.camera[0] = p.camera[5] = p.camera[10] = p.camera[15] = 1.f;
+  p.hvdf_offset[0] = p.hvdf_offset[1] = 2048.f;
+  p.hvdf_offset[2] = 8388608.f;
+  p.basis_x[0] = p.basis_y[1] = 1.f;
+  const float xy[4][2] = {{-0.5f, -0.5f}, {0.5f, -0.5f}, {0.5f, 0.5f}, {-0.5f, 0.5f}};
+  for (int i = 0; i < 8; i++) {
+    p.xy_array[i][0] = xy[i & 3][0];
+    p.xy_array[i][1] = xy[i & 3][1];
+  }
+  p.consts0[0] = 1.f;
+  p.consts1[0] = 10000.f;
+  return p;
+}
+
+void lr_sprite(dksprite::Vertex* v, float x, float y, float w, float h) {
+  const uint16_t corner[4] = {0, 1, 3, 2};
+  for (int i = 0; i < 4; i++) {
+    v[i] = {};
+    v[i].xyz_sx[0] = x;
+    v[i].xyz_sx[1] = y;
+    v[i].xyz_sx[3] = w;
+    v[i].quat_sy[3] = h;
+    v[i].info[2] = corner[i];
+    v[i].info[3] = 1;
+  }
+}
+}  // namespace
+
+TEST(SpriteLowres, CoverMatchesScreenArea) {
+  auto p = lr_params();
+  dksprite::Vertex v[4];
+  lr_sprite(v, 0, 0, 512.f, 224.f);  // exactly the screen
+  EXPECT_NEAR(dksprite::sprite_cover(p, v), 1.f, 1e-3f);
+  lr_sprite(v, 0, 0, 256.f, 112.f);
+  EXPECT_NEAR(dksprite::sprite_cover(p, v), 0.25f, 1e-3f);
+  lr_sprite(v, 256.f, 0, 256.f, 112.f);  // half of it off the right edge
+  EXPECT_NEAR(dksprite::sprite_cover(p, v), 0.125f, 1e-3f);
+  lr_sprite(v, 2000.f, 0, 256.f, 112.f);
+  EXPECT_EQ(dksprite::sprite_cover(p, v), 0.f);
+  p.consts1[3] = 0.1f;  // near fade drops it
+  lr_sprite(v, 0, 0, 512.f, 224.f);
+  EXPECT_EQ(dksprite::sprite_cover(p, v), 0.f);
+}
+
+TEST(SpriteLowres, RunSkipsWhatALayerCannotDo) {
+  using B = dkpipe::Blend;
+  std::vector<dksprite::DrawCmd> d = {lr_draw(B::StdAlpha, 1.f), lr_draw(B::SrcAlphaSub, 50.f),
+                                      lr_draw(B::PremulAdd, 2.f), lr_draw(B::StdAlpha, 3.f)};
+  auto hud = lr_draw(B::StdAlpha, 9.f);
+  hud.hud = true;
+  d.push_back(hud);
+  auto zw = lr_draw(B::StdAlpha, 9.f);
+  zw.depth_write = true;
+  d.push_back(zw);
+  const auto r = dksprite::pick_lowres_run(d);
+  EXPECT_EQ(r.first, 2u);
+  EXPECT_EQ(r.count, 2u);
+  EXPECT_FLOAT_EQ(r.cover, 5.f);
+  EXPECT_EQ(dksprite::pick_lowres_run({}).count, 0u);
+}
+
+TEST(SpriteLowres, OnlyUsedWhenItPays) {
+  EXPECT_EQ(dksprite::lowres_height(720), 360);    // handheld
+  EXPECT_EQ(dksprite::lowres_height(1080), 540);   // docked
+  EXPECT_FALSE(dksprite::lowres_pays(1.f, 1280, 720, false));
+  EXPECT_TRUE(dksprite::lowres_pays(2.f, 1280, 720, false));
+  EXPECT_FALSE(dksprite::lowres_pays(1.4f, 1280, 720, false));
+  EXPECT_TRUE(dksprite::lowres_pays(1.4f, 1280, 720, true));   // hysteresis
+  EXPECT_TRUE(dksprite::lowres_pays(2.f, 1920, 1080, false));  // docked pays sooner
+  EXPECT_FALSE(dksprite::lowres_pays(100.f, 640, 360, false));
+  dksprite::set_lowres_height(480);  // gk_dk_spriteres.txt
+  EXPECT_EQ(dksprite::lowres_height(720), 480);
+  EXPECT_EQ(dksprite::lowres_height(1080), 480);
+  dksprite::set_lowres_height(0);
 }

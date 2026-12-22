@@ -645,6 +645,26 @@ TEST(DkglState, ScriptedEyeRendererTwoEyes) {
   set_emitter(nullptr);
 }
 
+// FIX 178 (AI-assisted, J18): Merc2 binds its first texture before selecting a unit, so a bucket
+// must start on unit 0 even when the previous one ended elsewhere (Tie3 setup without a draw).
+TEST(DkglState, BucketStartsOnTextureUnitZero) {
+  frame_begin();
+  begin_bucket();
+  active_texture(gl::TEXTURE0);
+  bind_texture(700u);  // what an earlier bucket left on unit 0
+  active_texture(gl::TEXTURE0 + 10);
+  bind_texture(710u);  // the time-of-day palette
+  begin_bucket();
+  bind_texture(720u);  // Merc2: first glBindTexture of the bucket
+  EXPECT_EQ(active_unit(), 0u);
+  EXPECT_EQ(bound_texture(0), 720u);
+  EXPECT_EQ(bound_texture(10), 710u);
+  bind_texture(0);
+  active_texture(gl::TEXTURE0 + 10);
+  bind_texture(0);
+  active_texture(gl::TEXTURE0);
+}
+
 // ---- T106: draw flush emission ---------------------------------------------------
 
 TEST(DkglState, DrawFlushScriptedOceanOrder) {

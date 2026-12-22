@@ -1,5 +1,11 @@
 #!/usr/bin/env bash
 # Assemble the SD-card directory from a built NRO and user-extracted game data.
+#
+# LANGUAGE RULE (user decision 2026-11-24, reaffirmed 2026-12-02 -- full text in AI_ROLES.md):
+# this script makes the PUBLIC package, which carries the other languages (since 2026-12-02:
+# EN/ES/IT/PT-BR via docs/switch/pkg-languages-en-es-it-ptbr.patch). Builds for the user's OWN
+# SD card are English + Italian ONLY -- packaged from the committed EN+IT goal_src state,
+# never from the widened menus.
 set -euo pipefail
 
 usage() {
@@ -18,6 +24,10 @@ Defaults (with GAME=jak1):
 Set ZIP=1 to additionally write a clean <game>-switch.zip next to the build dir.
 The zip is made from the freshly packaged tree only -- never from an SD-card folder --
 so it can never pick up gk_* logs, .DS_Store or __MACOSX junk that accumulates on cards.
+
+Languages: this is the PUBLIC package. Build out/ with the public language set
+(git apply docs/switch/pkg-languages-en-es-it-ptbr.patch, then make-group "iso").
+The user's own SD card is English + Italian only (AI_ROLES.md "Language rule").
 
 The ISO data must come from your own supported PS2 copy and must have been compiled for ARM64.
 EOF
@@ -80,9 +90,13 @@ fi
 mkdir -p "${DATA}/out"
 cp -R "${ROOT}/out/${GAME}" "${DATA}/out/${GAME}"
 
-# jak3's deko3d renderer is still opt-in (dk_pass_on, dk_renderer.cpp); jak1/jak2 have it always on.
+# jak3's deko3d boot is always on since FIX 170 (dk_pass_on, dk_renderer.cpp); the flag files
+# stay only so an older NRO dropped into this folder still boots on deko3d.
+# gk_dkgl_copyback.txt turns on the FIX 138 end-of-frame effects (copy-back, color filter),
+# same as the hardware-tested SD setup.
 if [[ "${GAME}" == "jak3" ]]; then
-  touch "${APP}/gk_dk3d.txt" "${APP}/gk_dkload.txt" "${APP}/gk_dktfrag.txt"
+  touch "${APP}/gk_dk3d.txt" "${APP}/gk_dkload.txt" "${APP}/gk_dktfrag.txt" \
+        "${APP}/gk_dkgl_copyback.txt"
 fi
 
 cat > "${APP}/README.txt" <<EOF

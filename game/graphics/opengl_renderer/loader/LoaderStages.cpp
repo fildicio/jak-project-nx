@@ -1076,8 +1076,21 @@ u64 add_texture(TexturePool& pool, const tfrag3::Texture& tex, bool is_common) {
       static const bool s_no_h64decode =
           access("sdmc:/switch/jak3/gk_dk_noh64decode.txt", F_OK) == 0 ||
           access("sdmc:/switch/jak2/gk_dk_noh64decode.txt", F_OK) == 0;
-      const bool decode32 = dk_bcn_game && tex.h == 32 && tex.w >= 32;
-      const bool decode64 = dk_bcn_game && !s_no_h64decode && tex.h == 64 && tex.w >= 64;
+      // FIX 175 (AI-assisted, jak3 GPU perf): the "32 px tall" bug was deko3d's level-0 tile size,
+      // fixed in third-party/deko3d patch 3, so jak3 keeps these textures compressed with their
+      // whole mip chain (4x less texture memory traffic). gk_dk_bcndecode.txt = old decode path.
+      static const bool s_keep_bcn = g_game_version == GameVersion::Jak3 &&
+                                     access("sdmc:/switch/jak3/gk_dk_bcndecode.txt", F_OK) != 0;
+      static bool s_keep_reported = false;
+      if (!s_keep_reported) {
+        s_keep_reported = true;
+        dktexgpu::set_bcn_full_chain(s_keep_bcn);
+        switch_run_logf("[dk] loader: FIX175 32/64 px tall BCn %s",
+                        s_keep_bcn ? "kept compressed, full mips" : "decoded to RGBA8 (old path)");
+      }
+      const bool decode32 = dk_bcn_game && !s_keep_bcn && tex.h == 32 && tex.w >= 32;
+      const bool decode64 =
+          dk_bcn_game && !s_keep_bcn && !s_no_h64decode && tex.h == 64 && tex.w >= 64;
       if ((decode32 || decode64) &&
           !tex.mip_offsets.empty() &&
           u64(tex.mip_offsets[0]) + bytes0 <= tex.bcn_data.size()) {

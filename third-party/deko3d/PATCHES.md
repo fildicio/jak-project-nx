@@ -27,3 +27,10 @@ unfixed upstream (checked 2026-10-24, master `373bfd4`).
    newest to the free list, leaking every older one each time a recording needed more than
    one chunk. `dkCmdBufClear` runs every frame here (`dk_device.cpp`), so the heap shrinks
    over a long session.
+3. **Level-0 tile size mismatch** (`source/dk_image.cpp`, `dkImageLayoutInitialize`,
+   AI-assisted): the tile height was picked from the height x 1.5, but `calcLevelOffset()`
+   sizes level 0 with the height-shrunk tile. For images whose level 0 is 6-8 rows (RGBA8
+   6-8 px tall, BCn 21-32 px tall) and wider than 64 bytes, copies used 2-gob tiles inside a
+   1-gob allocation: level 0 overlapped mip 1 or the next image in the pool. This is the
+   "BCn 32 px tall" bug the loader works around by decoding to RGBA8. The tile is now shrunk
+   at layout time, so layout, copies and the texture descriptor agree.

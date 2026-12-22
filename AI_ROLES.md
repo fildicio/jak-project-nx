@@ -178,11 +178,21 @@ CPU-side code: Qwen may write that code itself when a test decides PASS/FAIL. 7.
 no longer trial-runs tasks that have a host test; Qwen's run is the trial, the reviewer reviews once.
 8. Plan in batches of 8-10 tasks so the reviewer is called less often.
 
-**Language rule (2026-11-24, user decision):** two builds, two language sets.
-- **User's SD card** (`/Volumes/SWITCH SD`, `sd-sync.sh`, any SD deploy): **English + Italian only.**
-  This is what's committed in `goal_src` (jak1 `progress-pc.gc`, jak2/jak3 `progress-static-pc.gc`).
-- **Public package for everyone** (`~/Desktop/JAk trilogy`, made with `scripts/package-switch.sh`):
-  **all languages that exist in the ISO.** Run `git apply docs/switch/all-languages-package.patch`,
+**Language rule (2026-11-24 user decision; reaffirmed 2026-12-02, public set updated):** two
+builds, two language sets. The user's own SD card is the ONLY English + Italian build.
+- **The user's SD card** (`/Volumes/SWITCH SD`, `sd-sync.sh`, any deploy to the user's own
+  card): **English + Italian only.** This is the committed `goal_src` state (jak1
+  `progress-pc.gc`, jak2/jak3 `progress-static-pc.gc`) — never widen it for an SD-card build.
+- **Everything else** — the public package for other players (`scripts/package-switch.sh`, the
+  `~/Desktop/JAk trilogy` mirror, any zip that leaves this machine): **the other languages.**
+  The active public set (2026-12-02) is EN / ES / IT / PT-BR text + subtitles (EN/ES/IT voices):
+  `git apply docs/switch/pkg-languages-en-es-it-ptbr.patch`, then
   `goalc --game jakN --instruction-set arm64 --cmd '(make-group "iso")'` for jak1/2/3, package,
-  then `git checkout HEAD -- goal_src` and recompile, so `out/` is EN+IT again before any SD deploy.
-  jak3 audio lists only ENG/FRE/GER/SPA/ITA/Commentary (no VAGWAD.JAP/KOR/RUS/POR/DUT in the ISO).
+  then `git checkout HEAD -- goal_src` and recompile, so the tree and `out/` are EN+IT again
+  before any SD deploy. (`docs/switch/all-languages-package.patch` remains the maximal "every
+  ISO text language" variant; the 4-language patch is the active public one.) The widened menus
+  are applied only for the public build — never committed, never on the user's card.
+- **Working-tree note (2026-12-02):** the 4-language patch is currently applied as uncommitted
+  `.gc` edits (the public build state). Before building for the user's SD card, run
+  `git checkout HEAD -- goal_src` (back to EN+IT) and recompile.
+- jak3 audio lists only ENG/FRE/GER/SPA/ITA/Commentary (no VAGWAD.JAP/KOR/RUS/POR/DUT in the ISO).

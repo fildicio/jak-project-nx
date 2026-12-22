@@ -1,5 +1,7 @@
 #include "EyeRenderer.h"
 
+#include <unordered_set>
+
 #include "game/graphics/opengl_renderer/background/background_common.h"
 #include "game/graphics/opengl_renderer/GfxDrawStats.h"
 
@@ -666,7 +668,12 @@ std::optional<u64> EyeRenderer::lookup_eye_texture_hash(u64 hash, bool lr) {
       }
     }
   }
-  fmt::print("lookup eye failed for {} (2)\n", hash);
+  // AI-assisted: log each missing hash once. This runs per draw on the render thread, and one
+  // missing eye wrote ~25k lines in a single session.
+  static std::unordered_set<u64> s_logged;
+  if (s_logged.insert(hash).second) {
+    fmt::print("lookup eye failed for {} (2)\n", hash);
+  }
   return {};
 }
 

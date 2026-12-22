@@ -84,7 +84,9 @@
   ((:texture (p-white effects))
    (:num 1.0)
    (:z (meters -3.90625))
-   (:scale-x (meters 15))
+   ;; og:preserve-this Switch (AI-assisted): this black panel was exactly 4:3 wide (15 m), so 16:9
+   ;; showed the sky as bars on both sides of the new-game intro. 16:9 needs 20 m.
+   (:scale-x (meters 22))
    (:scale-y (meters 12))
    (:r 0.0)
    (:g 0.0)

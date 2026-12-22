@@ -202,6 +202,11 @@ s32 format_impl_jakx(uint64_t* args) {
         case 'w':
         case 'y':
         case 'z':
+        // Switch perf (AI-assisted): colour tags (~[~NL) and flag tags (~]) are font codes, not
+        // format codes. Without these cases every hint/subtitle frame hit MsgErr below, which
+        // takes the SD card lock and stalled the game thread for 10-29 ms.
+        case '[':
+        case ']':
           while (arg_start < format_ptr + 1) {
             *output_ptr = *arg_start;
             arg_start++;
