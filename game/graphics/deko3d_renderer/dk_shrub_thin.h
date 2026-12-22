@@ -12,7 +12,7 @@ namespace dkshrub {
 
 // Limits in pixels of a 1280x720 picture. Small ground plants go early; everything else
 // (trees: trunk and leaves are separate strips) only when it is about a pixel.
-inline constexpr float kThinSmallPx = 3.0f;
+inline constexpr float kThinSmallPx = 2.0f;
 inline constexpr float kThinOtherPx = 1.5f;
 
 struct StripCut {

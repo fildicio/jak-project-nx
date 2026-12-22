@@ -3903,3 +3903,40 @@ draw/sampler-state bug, not texture data.
 - **Release v.1.1.6-Beta-deko3D (2026-12-22):** FIX 179 + 180. jak1/jak2 rebuilt for FIX 179 (shared dkgl code),
   not HW-tested since the rebuild. v.1.1.5 has no extractor archives: its macOS job never got a GitHub runner
   (capacity), so the attach job was skipped. Not a code failure.
+
+---
+
+## 2026-12-22 — FIX 181 (jak3 car HUD bouncing) + FIX 182 (sounds after Start) (AI-assisted)
+
+**Status: deployed to SD 2026-12-22 (backups in switch/jak3: `gk.nro.bak2b359f39-pre181`, `GAME.CGO.bak03e32cbc-pre181`), NOT HW-tested.** jak3 NRO `407637aa8798c6d5fcc9d4f633c22988`,
+GAME.CGO `a1bfeefe2b0ec1b33d6962f6ada0a7e3` (EN+IT, the only iso file that changed). 94 host tests, dk-lint,
+check-switch jak3 PASS. Both files are needed.
+
+- **FIX 181, `goal_src/jak3/engine/load/loader.gc` handle-command:** user video, "catch 3 lizards" mission: the health
+  bar and turbo lights slid in and out every ~0.65 s. The mission polls a `query` prompt (text 05e8), which hides
+  hud-lower-left-1 (turbo) AND -2 (health) and needs both free at once. Out of step by more than ~6 frames, one came
+  back while the other still slid out: livelock, prompt never shown. Original game logic, not from our changes. Now a
+  free channel stays reserved while a connection with action `play` is asking. Found from the code + video timing + a
+  small simulation (0/600 prompt frames before, 571+/600 after); not traced on the console.
+- **FIX 182, `game/sound/989snd/blocksound_handler.cpp`:** SetVolPan/UpdatePitch did not store the new volume/pitch, so
+  Unpause (and a master volume change) restored the values from the START of the sound; and they also woke paused
+  voices (LFOs keep ticking while paused). Test `test/test_sound_pause.cpp` (3 tests, all failed before). The
+  user has not said what the Start sound bug sounds like, so the match is likely, not proven. jak1/jak2 share the code,
+  not rebuilt.
+- If the MUSIC (streamed from VAGWAD.INT) still breaks after Start: look at PauseVAG/UnPauseVAG + the stereo resync in
+  `spustreams.cpp` GetVAGStreamPos. Nothing found there so far.
+- All-languages Desktop zips: started, then paused by the user ("wait for jak 3"). Use `all-languages-package.patch` in a
+  separate copy, never on the card.
+
+### 2026-12-22 later — plant limit 3 -> 2 px, jak1/jak2 rebuilt, all-languages Desktop zips (AI-assisted)
+- User asked for 2 px: `dk_shrub_thin.h` kThinSmallPx = 2.0f. Heaviest desert views draw 21-42% less than with no limit
+  (offline). jak3 NRO `9fb876cd3143e468603d64947e789981`; deployed to the card 2026-12-22 (backup `gk.nro.bak407637aa-3px`).
+- FIX 182 also in jak1 `57900b1f6529adfa3e3cc0761c61bcbc` and jak2 `0cea7fb86651b5d7c0cd1f80f9949ad5` (both on the card since 2026-12-22,
+  backups `jak1.nro.bak4a0bbcd2-pre182`, `jak2.nro.bak3017d34c-pre182`).
+  94 host tests, dk-lint, check-switch jak1/2/3 PASS. None of these three HW-tested.
+- Desktop folder `JAk trilogy all languages 2026-12-22`: every language (all-languages-package.patch), made in a separate
+  copy. NEVER copy it onto the card (card = EN+IT). To repeat: full tracked tree + out/iso_data/decompiler_out copies,
+  goalc `--proj-path <copy> --iso-path <copy>/iso_data/jakN`, and one output folder per game (the zip step archives the
+  whole switch/ folder).
+- Desktop zips verified: archive test, NRO + GAME.CGO md5, one game per zip, no junk. If `zip` writes `1.zip` into the
+  staging folder instead of the target (happened here, cause not looked into), move it.

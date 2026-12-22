@@ -1599,6 +1599,15 @@
           )
          )
        )
+      ;; og:preserve-this FIX 181 (AI-assisted): a button prompt hides both vehicle bars (hud-lower-left-1
+      ;; and -2) and needs both gone at once. If they were out of step, one came back while the other was
+      ;; still sliding out: the bars slid in and out forever and the prompt never showed. Keep an already
+      ;; free channel reserved while something that really wants to show is still asking.
+      ((and (= arg2 'hide) arg3 (= (-> arg3 action) (gui-action play)))
+       (set! (-> this times arg1)
+             (the-as time-frame (max (-> this times arg1) (+ (-> *display* base-clock frame-counter) (seconds 0.1))))
+             )
+       )
       ((< (-> *display* base-clock frame-counter) (-> this times arg1))
        (if (= arg2 'wait)
            (return #f)

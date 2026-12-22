@@ -244,6 +244,14 @@ void BlockSoundHandler::SetVolPan(s32 vol, s32 pan) {
       }
 
       auto volume = m_vm.MakeVolume(127, 0, m_cur_volume, m_cur_pan, voice->g_vol, voice->g_pan);
+      // FIX 182 (AI-assisted): remember the volume so Unpause (and a master volume change) restores
+      // it instead of the volume at the start of the sound, and never wake a paused voice (LFOs keep
+      // ticking while paused).
+      voice->basevol = volume;
+      if (voice->paused) {
+        continue;
+      }
+
       auto left = m_vm.AdjustVolToGroup(volume.left, m_group);
       auto right = m_vm.AdjustVolToGroup(volume.right, m_group);
 
@@ -259,6 +267,15 @@ void BlockSoundHandler::UpdatePitch() {
   for (auto& p : m_voices) {
     auto voice = p.lock();
     if (voice == nullptr) {
+      continue;
+    }
+
+    // FIX 182: same for the pitch.
+    voice->current_pb = m_cur_pb;
+    voice->current_pm = m_cur_pm;
+    voice->start_note = m_note;
+    voice->start_fine = m_fine;
+    if (voice->paused) {
       continue;
     }
 
