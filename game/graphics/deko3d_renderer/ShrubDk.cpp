@@ -23,6 +23,7 @@
 
 #include "game/graphics/deko3d_renderer/dk_buffer_pool.h"
 #include "game/graphics/deko3d_renderer/dk_proto_vis.h"
+#include "game/graphics/deko3d_renderer/dk_shrub_thin.h"
 #include "game/graphics/deko3d_renderer/dk_texture_gpu.h"
 #include "game/graphics/opengl_renderer/background/background_common.h"
 #include "game/graphics/opengl_renderer/loader/Loader.h"
@@ -62,6 +63,7 @@ struct Captured {
 const int* s_buckets = dkshrub::kJak1Buckets;
 int s_pass_count = dkshrub::kNumPasses;
 bool s_jak2_style = false;
+bool s_thin = false;  // FIX 180: skip strips that are tiny on screen (jak3 only)
 std::unordered_map<const tfrag3::ShrubTree*, dkprotovis::Cache> s_pv;
 Captured s_cap[dkshrub::kMaxPasses];
 dktf::FrameDraws s_frame;
@@ -107,6 +109,7 @@ struct ShrubChunk {
   uint32_t begin = 0;  // into TreeIdxCache::sorted
   uint32_t count = 0;
   math::Vector4f sphere;
+  std::vector<dkshrub::StripCut> cuts;  // FIX 180: jak3 only, biggest strip first
 };
 struct TreeIdxCache {
   uint64_t load_id = ~0ull;
@@ -143,6 +146,11 @@ bool shrub_dist_cull_enabled() {
 #else
   return true;
 #endif
+}
+
+float strip_size(const float* mn, const float* mx) {
+  const float dx = mx[0] - mn[0], dy = mx[1] - mn[1], dz = mx[2] - mn[2];
+  return std::sqrt(dx * dx + dy * dy + dz * dz);
 }
 
 uint32_t morton3(uint32_t x, uint32_t y, uint32_t z) {
@@ -243,12 +251,25 @@ bool build_shrub_chunks_step(const tfrag3::ShrubTree& tree,
     while (k < strips.size()) {
       ShrubChunk c;
       c.begin = (uint32_t)out->sorted.size();
+      if (s_thin) {
+        // FIX 180: same strips per chunk as below, biggest first
+        size_t e = k;
+        for (uint32_t cnt = 0; e < strips.size() && (cnt == 0 || cnt < kChunkIdx); e++) {
+          cnt += strips[e].len + 1;
+        }
+        std::sort(strips.begin() + k, strips.begin() + e, [](const Strip& a, const Strip& b) {
+          return strip_size(a.mn, a.mx) > strip_size(b.mn, b.mx);
+        });
+      }
       float mn[3] = {1e30f, 1e30f, 1e30f}, mx[3] = {-1e30f, -1e30f, -1e30f};
       while (k < strips.size() && (c.count == 0 || c.count < kChunkIdx)) {
         const Strip& st = strips[k++];
         out->sorted.insert(out->sorted.end(), in + st.start, in + st.start + st.len);
         out->sorted.push_back(kRestart);
         c.count += st.len + 1;
+        if (s_thin) {
+          c.cuts.push_back({strip_size(st.mn, st.mx), c.count});
+        }
         for (int a = 0; a < 3; a++) {
           mn[a] = std::min(mn[a], st.mn[a]);
           mx[a] = std::max(mx[a], st.mx[a]);
@@ -281,6 +302,7 @@ bool build_shrub_chunks_step(const tfrag3::ShrubTree& tree,
 std::unordered_map<const void*, TreeIdxCache> s_tree_idx;
 IdxSlot s_idx[kIdxSlots];
 uint32_t s_build = 0;
+uint64_t s_thin_seen = 0, s_thin_kept = 0;  // FIX 180: index counts since the last log line
 
 IdxSlot* ring_begin() {
   IdxSlot* s = &s_idx[s_build % kIdxSlots];
@@ -480,6 +502,13 @@ void build_frame(Loader* loader) {
       s_logged_fog = fog_min;
     }
 
+    // FIX 180: pixels (1280 wide) covered by an object as big as its distance = the camera's
+    // x scale over its w scale, so a zoomed-in view keeps more plants.
+    const float fx0 = cp.pc_camera[0].x(), fx1 = cp.pc_camera[1].x(), fx2 = cp.pc_camera[2].x();
+    const float px_scale =
+        grad_w > 1e-6f ? 640.f * std::sqrt(fx0 * fx0 + fx1 * fx1 + fx2 * fx2) / grad_w : 0.f;
+    const bool thin = s_thin && shrub_cull_enabled() && shrub_dist_cull_enabled();
+
     const auto& trees = ld->level->shrub_trees;
     for (size_t t = 0; t < trees.size() && t < ld->shrub_vertex_data.size(); t++) {
       const auto& tree = trees[t];
@@ -519,6 +548,11 @@ void build_frame(Loader* loader) {
       u32 n = 0;
       for (size_t di = 0; di < tree.static_draws.size(); di++) {
         const uint32_t first = n;
+        const u32 tex = tree.static_draws[di].tree_tex_id;
+        const float min_px =
+            tex < ld->level->textures.size() && is_small_plant(ld->level->textures[tex].debug_name)
+                ? kThinSmallPx
+                : kThinOtherPx;
         for (const ShrubChunk& c : ic.chunks[di]) {
           bool keep = !cull || sphere_in_view_ref(c.sphere, cam.planes);
           if (keep && fog_cull) {
@@ -532,8 +566,19 @@ void build_frame(Loader* loader) {
             keep = f > fog_min;
           }
           if (keep) {
-            memcpy(&idx[n], &ic.sorted[c.begin], c.count * sizeof(u32));
-            n += c.count;
+            uint32_t count = c.count;
+            if (thin) {
+              const float dx = c.sphere.x() - cp.trans.x();
+              const float dy = c.sphere.y() - cp.trans.y();
+              const float dz = c.sphere.z() - cp.trans.z();
+              const float dist = std::sqrt(dx * dx + dy * dy + dz * dz);
+              count = thin_count(c.cuts, count,
+                                 min_strip_size(dist, c.sphere.w(), px_scale, min_px));
+              s_thin_seen += c.count;
+              s_thin_kept += count;
+            }
+            memcpy(&idx[n], &ic.sorted[c.begin], count * sizeof(u32));
+            n += count;
           }
         }
         groups[di] = {(int)first, (int)(n - first)};
@@ -587,6 +632,12 @@ void build_frame(Loader* loader) {
   }
   ring->want = std::max(ring->want, ring->used);
   tod_evict_unused();
+  if (s_thin && s_build % 600 == 0 && s_thin_seen > 0) {
+    switch_run_logf("[dk] shrub thin: %llu of %llu idx/frame drawn (600 frames)",
+                    (unsigned long long)(s_thin_kept / 600),
+                    (unsigned long long)(s_thin_seen / 600));
+    s_thin_seen = s_thin_kept = 0;
+  }
 }
 
 // ---- §7.2 phase 1 (jak2) / J3 (jak3): per-game bucket tables ----
@@ -595,6 +646,7 @@ void set_game(GameVersion v) {
   // J3: jak3 shares jak2's shrub DMA shape (proto-vis packet, no CALL head), so the
   // gen-2 flag covers both.
   s_jak2_style = v == GameVersion::Jak2 || v == GameVersion::Jak3;
+  s_thin = v == GameVersion::Jak3;
   if (v == GameVersion::Jak3) {
     s_buckets = kJak3Buckets;
     s_pass_count = kJak3NumPasses;

@@ -3848,3 +3848,58 @@ draw/sampler-state bug, not texture data.
 - `merc_dump` gained `--world` (textures per world draw, tie categories) and `--raw` (texture export).
 - **Builds:** check-switch PASS for all three: jak1 `4a0bbcd2`, jak2 `3017d34c`, jak3 `aa7208e8`
   (`build-switch-jakN/game/gk.nro`). Host tests 76/76, dk-lint PASS. Deployed to the SD 2026-12-22 with VI1.DGO (backups `*-pre178`), NOT HW-tested.
+- **HW result (user, 2026-12-22):** jak1 and jak2 FIX 178 confirmed fixed. jak3 desert cars still open.
+- **Released:** v.1.1.5-Beta-deko3D from `e4368218c` with the three NROs above. Low-res particles are
+  jak1/jak3 only: in the last jak2 log b313 (particles) is 0.68 ms median, 1.23 ms worst 10 s average.
+
+## 2026-12-22: J18 jak3 black cars, new lead: Shadow2 subtract (NOT proven, no code change)
+- User: enemy cars are black in shadow, coloured out of it. Shots 14:28:15 (colour) / 14:28:18 (black), NRO
+  `aa7208e8`, car not destroyed. `[merclog]` in that window: `interceptor-lod0 amb=0.38,0.44,0.59 dark=0/120`,
+  no NaN or negative lights. The interceptor has no envmap draws.
+- Shadow2 darkens by REVERSE_SUBTRACT. jak3 sends colour 82 vs 128 = -46/255 flat. Median coloured car pixel
+  (47,53,51) minus 46 = (1,7,5); black car median (11,7,0). Bright parts survive (horns, "white blobs").
+- AGAINST: the 2026-11-23 16:25 `gk_dkgl_noshadow2.txt` A/B says "no change" (fog was already fixed then). No log
+  proves the flag was active. Repeat it once: car coloured = Shadow2; still black = drop this lead for good.
+- If confirmed: find why the car is inside a volume (top-plane w=0 in wvehicle-util.gc, depth GEQUAL) before
+  considering a multiply instead of a subtract.
+- Also open: jak3 picture breaks after pressing Start (intro). No cause found; needs a video.
+- Shadow test armed 2026-12-22: `gk_dkgl_noshadow2.txt` is on the jak3 card (NRO `aa7208e8`). Proof it is active: no `[shadow2] color` lines in the new `gk_stdout.txt`. Remove after the test.
+
+## 2026-12-22: FIX 179 (J18 jak3 black enemy cars): deployed to SD 2026-12-22 (backup `gk.nro.bakaa7208e8-pre179`), NOT HW-tested
+- Shadow lead above CLOSED: with `gk_dkgl_noshadow2.txt` the run logged 0 `[shadow2]` lines and cars were still black.
+- Video: the car flips to black and back in ONE frame (~6 s); lights normal, no level load, no fade at either flip.
+  Only the wheel spikes (blended, water bucket) kept their colour; body/wheels are opaque (pris bucket).
+- Bug: `dkgl_draw.cpp` encodes GL_BLEND off as ONE/ZERO but kept the last blend equation. Leftover
+  REVERSE_SUBTRACT (Shadow2, Generic2, DirectRenderer, ZERO_SRC_SRC_DST) = 0 - src = black. GL ignores it when off.
+- Fix: op = Add while blend is off. Test `DkglState.DisabledBlendIgnoresLeftoverEquation` (fails without the fix).
+  88 host tests pass, dk-lint PASS, check-switch jak3 PASS, NRO `d108f5fe`. Which effect leaves the subtract on
+  was not captured. jak1/jak2 share this code but were not rebuilt.
+- jak3 skip-intro/menu glitch (OPEN, no picture yet): checked 2026-12-22. The skip fade (`*screen-filter*`, bucket 580)
+  is captured by SpriteDk (kJak3TexBuckets) and b580 shows GPU time, so "fade not drawn" is not supported. The menu
+  backdrop copy (0x10) reads the last PRESENTED image (`blit_prev_frame_to`), which on Switch already has the blackout
+  drawn in; GL copies render_fb, before the blackout. Real difference, NOT proven to be the glitch. FIX 179 may matter too.
+- **FIX 179: user confirmed fixed on hardware 2026-12-22** (NRO `d108f5fe`). Startup/skip glitch: not separately confirmed.
+- jak3 perf in that run (desert): lows 58.8-59.0 fps, GPU world avg up to 16.39 ms (180/591 frames over 16.7).
+  Top: sh2 (shrub) 4.50 ms GPU + 2.80 ms CPU with 432k tris, hf0 (ground) 4.15-5.19, b570 1.9, b5 1.5. EE only ~7-8 ms.
+
+---
+
+## 2026-12-22 — FIX 180: jak3 shrub thinning by on-screen size (AI-assisted)
+
+**Status: deployed to SD 2026-12-22 (backup `gk.nro.bakd108f5fe-pre180`), NOT HW-tested.** jak3 NRO md5 `2b359f39e63db2dea67dba9a9a36d9ab`
+(also contains FIX 179). 91 host tests, dk-lint and check-switch jak3 PASS.
+
+- Each jak3 shrub chunk stores its strips biggest first (`dk_shrub_thin.h`); far chunks draw a
+  shorter prefix. Limits at 1280 wide: 3 px (user asked to lower it from 4) for grass/pebbles/shrubs, 1.5 px for the rest (trees).
+  Follows camera zoom. jak1/jak2 unchanged. Off switch: `sdmc:/gk_noshrubdistcull.txt`
+  (also turns off the older fog cull).
+- Offline estimate, random views, desert a-e: index count -3..-13% in median views, -31..-55% in
+  the heaviest 10% (deserta, the level of the slow run: -5% / -32%). Frame time NOT measured.
+- Correction: `tris=` in the `[dk] shrub frame` log line sums whole draws BEFORE chunk culling, so
+  the earlier "432k triangles drawn" was too high. Use the new `[dk] shrub thin: X of Y idx/frame`.
+- HW check: drive the desert, look for plants popping; compare `sh2` in `gpu top` (was up to
+  4.50 ms) and shrub CPU (was 2.80 ms).
+
+- **Release v.1.1.6-Beta-deko3D (2026-12-22):** FIX 179 + 180. jak1/jak2 rebuilt for FIX 179 (shared dkgl code),
+  not HW-tested since the rebuild. v.1.1.5 has no extractor archives: its macOS job never got a GitHub runner
+  (capacity), so the attach job was skipped. Not a code failure.

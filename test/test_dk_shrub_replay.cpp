@@ -17,6 +17,8 @@
 
 #include "gtest/gtest.h"
 
+#include "game/graphics/deko3d_renderer/dk_shrub_thin.h"
+
 bool dk_replay_load(std::vector<u8>* chain, u32* start_offset);  // test_dk_tfrag_replay.cpp
 const LevelData* dktf_host_level(const char* name);                // test_dk_tfrag_replay.cpp
 
@@ -91,4 +93,31 @@ TEST(ShrubReplay, BuildMatchesLevelData) {
   }
   std::printf("dk-shrub: %zu draws, %u tris, %zu cams -> %s\n", f.draws.size(), f.tris,
               f.cams.size(), f.draws.size() == want_draws ? "PASS" : "FAIL");
+}
+
+// FIX 180 (AI-assisted): far shrub chunks draw only the strips still big enough on screen.
+TEST(ShrubThin, KeepsBigStripsAndNeverCutsMidStrip) {
+  const std::vector<dkshrub::StripCut> cuts = {{400.f, 10}, {200.f, 25}, {200.f, 31}, {50.f, 40}};
+  EXPECT_EQ(dkshrub::thin_count(cuts, 40, 0.f), 40u);
+  EXPECT_EQ(dkshrub::thin_count(cuts, 40, 50.f), 40u);
+  EXPECT_EQ(dkshrub::thin_count(cuts, 40, 51.f), 31u);
+  EXPECT_EQ(dkshrub::thin_count(cuts, 40, 300.f), 10u);
+  EXPECT_EQ(dkshrub::thin_count(cuts, 40, 500.f), 0u);
+  EXPECT_EQ(dkshrub::thin_count({}, 40, 500.f), 40u);  // unknown geometry: always drawn
+}
+
+TEST(ShrubThin, LimitFollowsNearestPointAndZoom) {
+  using dkshrub::min_strip_size;
+  EXPECT_EQ(min_strip_size(100.f, 100.f, 850.f, 4.f), 0.f);  // camera inside the chunk
+  EXPECT_EQ(min_strip_size(100.f, 10.f, 0.f, 4.f), 0.f);     // unusable camera
+  EXPECT_FLOAT_EQ(min_strip_size(1000.f, 150.f, 850.f, 4.f), 4.f);
+  EXPECT_FLOAT_EQ(min_strip_size(1000.f, 150.f, 1700.f, 4.f), 2.f);  // 2x zoom keeps more
+}
+
+TEST(ShrubThin, TreesAreNotSmallPlants) {
+  EXPECT_TRUE(dkshrub::is_small_plant("des-shrub-pebbles"));
+  EXPECT_TRUE(dkshrub::is_small_plant("des-sand-grass-01"));
+  EXPECT_TRUE(dkshrub::is_small_plant("des-shrub-cattail"));
+  EXPECT_FALSE(dkshrub::is_small_plant("des-pinetree-bark"));
+  EXPECT_FALSE(dkshrub::is_small_plant("des-pinetree-leaf-01"));
 }

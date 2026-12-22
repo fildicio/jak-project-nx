@@ -549,8 +549,10 @@ void flush_pending(u32 mode, int first, int count, u32 idx_type, u64 idx_off, bo
     srca = DkBlendFactor_One;
     dsta = DkBlendFactor_Zero;
   }
-  const DkBlendOp op_rgb = blend_op_map(sh.blend_eq_rgb, &ok_op);
-  const DkBlendOp op_a = blend_op_map(sh.blend_eq_a, &ok_opa);
+  // FIX 179 (AI-assisted, J18): GL ignores the blend equation while GL_BLEND is off. "Off" is
+  // ONE/ZERO here, so a leftover REVERSE_SUBTRACT gave 0 - src = black (jak3 enemy cars).
+  const DkBlendOp op_rgb = sh.blend ? blend_op_map(sh.blend_eq_rgb, &ok_op) : DkBlendOp_Add;
+  const DkBlendOp op_a = sh.blend ? blend_op_map(sh.blend_eq_a, &ok_opa) : DkBlendOp_Add;
   if (!ok_op || !ok_opa) {
     ++g_bad_blend_factor_count;
   }

@@ -1046,6 +1046,48 @@ TEST(DkglState, ShadowStencilColorMaskAndBucketRestore) {
   set_emitter(nullptr);
 }
 
+// FIX 179 (AI-assisted, J18): GL ignores the blend equation while GL_BLEND is off. An effect that
+// ended on REVERSE_SUBTRACT turned the next opaque draw into 0 - src = black (jak3 enemy cars).
+TEST(DkglState, DisabledBlendIgnoresLeftoverEquation) {
+  MockEmitter mock;
+  set_emitter(&mock);
+  frame_begin();
+  begin_bucket();
+  u32 vao = 0, vbo = 0;
+  gen_vertex_arrays(1, &vao);
+  bind_vertex_array(vao);
+  gen_buffers(1, &vbo);
+  bind_buffer(gl::ARRAY_BUFFER, vbo);
+  const float v[12] = {0.f};
+  ASSERT_TRUE(buffer_data(gl::ARRAY_BUFFER, sizeof(v), v, 0));
+  enable_vertex_attrib_array(0);
+  vertex_attrib_pointer(0, 3, gl::FLOAT, false, 12, (void*)0);
+  use_program(build_hinted_program("shadow"));
+
+  enable(gl::BLEND);
+  blend_func_separate(gl::SRC_ALPHA, gl::ONE, gl::ONE, gl::ZERO);
+  blend_equation(gl::FUNC_REVERSE_SUBTRACT);
+  draw_arrays(gl::TRIANGLES, 0, 3);
+  ASSERT_FALSE(mock.blend_states.empty());
+  EXPECT_EQ(mock.blend_states.back().colorBlendOp, DkBlendOp_RevSub);  // real use is kept
+
+  begin_bucket();  // GL state survives the bucket boundary
+  disable(gl::BLEND);
+  draw_arrays(gl::TRIANGLES, 0, 3);
+  const DkBlendState& off = mock.blend_states.back();
+  EXPECT_EQ(off.colorBlendOp, DkBlendOp_Add);
+  EXPECT_EQ(off.alphaBlendOp, DkBlendOp_Add);
+  EXPECT_EQ(off.srcColorBlendFactor, DkBlendFactor_One);
+  EXPECT_EQ(off.dstColorBlendFactor, DkBlendFactor_Zero);
+
+  enable(gl::BLEND);  // the equation itself is still remembered, as in GL
+  draw_arrays(gl::TRIANGLES, 0, 3);
+  EXPECT_EQ(mock.blend_states.back().colorBlendOp, DkBlendOp_RevSub);
+  blend_equation(gl::FUNC_ADD);
+  disable(gl::BLEND);
+  set_emitter(nullptr);
+}
+
 TEST(DkglState, DepthCueBlitFrameToTexture) {
   MockEmitter mock;
   set_emitter(&mock);
