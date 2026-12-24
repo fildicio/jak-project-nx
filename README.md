@@ -21,7 +21,7 @@ This repository adapts that work to run on the Nintendo Switch, replacing the up
 
 - **Acknowledgments:** Special thanks to **Pokeko** — this port wouldn't be possible without their invaluable help and contributions.
 - The overwhelming majority of this codebase originates from [open-goal/jak-project](https://github.com/open-goal/jak-project), licensed under the **ISC License** — see [LICENSE](LICENSE).
-- The code written for this port by Filippo di Ciocchis (fildicio) is under the **MIT License** — see [LICENSE-MIT](LICENSE-MIT); [LICENSING.md](LICENSING.md) lists which files.
+- The code written for this port by Filippo di Ciocchis (fildicio) may not be reused, shared or sold without permission — see [LICENSE-PORT](LICENSE-PORT); [LICENSING.md](LICENSING.md) lists which files.
 - Full attribution for OpenGOAL, devkitPro/libnx, and other third-party libraries can be found in [CREDITS.md](CREDITS.md).
 
 ### Support & Donations
@@ -37,7 +37,7 @@ Pre-compiled Switch binaries (`.nro` files) and associated tools (`extractor.exe
 
 - **Re-uploading or mirroring binaries:** Re-uploading, mirroring, or redistributing pre-compiled binaries (`.nro`, `extractor.exe`, `goalc.exe`) is **strictly prohibited without explicit attribution to fildicio** and a direct link to the [official repository](https://github.com/fildicio/jak-project-switch).
 - **Official Build Verification:** Official binary releases render a compiled-in **"made by fildicio"** credit splash during the boot sequence and output the same marker in `gk_boot_log.txt`. 
-- **Building from Source:** You are free to compile the project from source yourself under the terms of the open-source license.
+- **Building from Source:** You are free to compile the project from source yourself for your own personal use.
 
 ---
 

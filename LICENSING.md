@@ -5,19 +5,19 @@ This repository is a fork of [OpenGOAL](https://github.com/open-goal/jak-project
 | Part | Licence |
 |---|---|
 | OpenGOAL code (most of the repository) | ISC, see [LICENSE](LICENSE) |
-| Code written by Filippo di Ciocchis (fildicio) for this port | MIT, see [LICENSE-MIT](LICENSE-MIT) |
+| Code written by Filippo di Ciocchis (fildicio) for this port | Permission required, no commercial use, see [LICENSE-PORT](LICENSE-PORT) |
 | `third-party/`, `scripts/switch/forwarder/`, `post_processing_fsr.*` (AMD) | their own licences, kept next to or inside the files |
 
-The MIT licence covers the author's **own work only**:
+This licence covers the author's **own work only**:
 
-1. The files under "MIT" below, completely.
+1. The files under "Author's work" below, completely.
 2. The author's own changes and additions in every other file of this repository.
    The original code in those files keeps its own licence and copyright notice.
 
 It does not cover the game, its data, artwork, logos or trademarks (including the
 cover and icon pictures in `game/switch/`), nor code written by other contributors.
 
-## MIT
+## Author's work
 - `cmake/Deko3dShaders.cmake`
 - `cmake/EmbedBinary.cmake`
 - `cmake/toolchains/Switch.cmake`
@@ -107,7 +107,7 @@ cover and icon pictures in `game/switch/`), nor code written by other contributo
 - `tools/switch/dk_probe/source/bench_vsh.glsl`
 - `tools/switch/dk_probe/source/main.cpp`
 
-## MIT (author's work) and ISC (based on OpenGOAL code or on another project's interface)
+## Author's work, and ISC (based on OpenGOAL code or on another project's interface)
 
 Keep both notices when you reuse these files.
 
@@ -248,8 +248,8 @@ Keep both notices when you reuse these files.
 
 ## Files that also contain other contributors' work
 
-The author's part is MIT. The parts by Mourad Dardakh (Pokeko) stay under the
-licence they were contributed under (the project's ISC licence) unless they agree to MIT.
+The author's part is under LICENSE-PORT. The parts by Mourad Dardakh (Pokeko) stay under the
+licence they were contributed under (the project's ISC licence) unless they agree to a change.
 
 - `game/graphics/deko3d_renderer/ShrubDk.cpp`
 - `game/graphics/deko3d_renderer/TFragmentDk.cpp`

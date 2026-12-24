@@ -13,8 +13,8 @@ GOAL compiler, runtime, and tooling made this port possible.
 See https://opengoal.dev and their repository for ways to contribute.
 
 ## Switch port
-The code written for this port by Filippo di Ciocchis (fildicio) is under the MIT License,
-see [LICENSE-MIT](LICENSE-MIT) and [LICENSING.md](LICENSING.md).
+The code written for this port by Filippo di Ciocchis (fildicio) may not be reused, shared or sold without permission,
+see [LICENSE-PORT](LICENSE-PORT) and [LICENSING.md](LICENSING.md).
 
 ## devkitPro / libnx
 The Nintendo Switch toolchain (`devkitA64`) and `libnx` homebrew library.

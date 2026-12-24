@@ -1,0 +1,26 @@
+Port Code License - permission required, no commercial use
+
+Copyright (c) 2026 Filippo di Ciocchis (fildicio). All rights reserved.
+
+"The Code" means the work written by Filippo di Ciocchis for the Nintendo
+Switch port, as listed in LICENSING.md.
+
+You may, free of charge:
+  - read the Code;
+  - download it, build it and run it for your own personal, non-commercial use.
+
+Without prior written permission from the author you may not:
+  - use the Code, or parts of it, in another project;
+  - publish or share copies, builds or modified versions of the Code;
+  - sell the Code, anything built from it, or access to it, or use it
+    commercially in any other way.
+
+To ask for permission, open an issue at
+https://github.com/fildicio/jak-project-switch
+
+This license does not limit rights given by the GitHub Terms of Service (such as
+viewing and forking on GitHub), and it does not apply to code by other authors:
+OpenGOAL code and other contributors' work keep their own licenses.
+
+THE CODE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED.
+THE AUTHOR IS NOT LIABLE FOR ANY CLAIM OR DAMAGE ARISING FROM THE CODE OR ITS USE.
