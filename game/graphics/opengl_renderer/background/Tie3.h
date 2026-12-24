@@ -86,6 +86,10 @@ class Tie3 : public BucketRenderer {
                            ScopedProfilerNode& prof,
                            tfrag3::TieCategory category);
 
+  // FIX 185 (AI-assisted): would render_from_another draw anything this frame?
+  bool has_category_draws(const SharedRenderState* render_state,
+                          tfrag3::TieCategory category) const;
+
   struct WindWork {
     u32 paused;
     u32 pad[3];
@@ -206,6 +210,11 @@ class Tie3AnotherCategory : public BucketRenderer {
                       tfrag3::TieCategory category);
   void render(DmaFollower& dma, SharedRenderState* render_state, ScopedProfilerNode& prof) override;
   void draw_debug_window() override;
+  // FIX 185 (AI-assisted): this bucket's DMA is always empty (the draws come from the parent), so
+  // "empty chain" does not mean "nothing to draw" here.
+  bool has_draws(const SharedRenderState* render_state) const {
+    return m_parent->has_category_draws(render_state, m_category);
+  }
 
  private:
   Tie3* m_parent;

@@ -83,6 +83,7 @@ class Loader {
   // level currently being fetched/staged as a prefetch ("" = none). Written
   // under m_loader_mutex.
   std::string m_prefetch_target;
+  bool m_prefetch_from_gate = false;  // FIX 192: m_prefetch_target was started in the garage
   // a cancelled prefetch that still needs cleanup by update() (render thread).
   std::string m_prefetch_discard;
   // previous frame's desired set, for learning transitions.
@@ -144,6 +145,7 @@ class Loader {
   LevelData m_common_level;
 
   std::string m_level_to_load;
+  std::string m_file_in_flight;  // FIX 196: file the loader thread is reading now
 
   std::thread m_loader_thread;
   std::mutex m_loader_mutex;

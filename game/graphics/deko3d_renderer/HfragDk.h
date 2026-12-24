@@ -28,6 +28,11 @@ void capture_chain(const void* data, uint32_t start_offset);
 // dktf::frame_draws()): resolve levels, cull corners, update tod palettes.
 void build_frame(Loader* loader);
 
+// FIX 200: the loader is about to free this level. Must be called before the level data goes away.
+void on_level_unload(uint64_t load_id);
+// Levels record_world would draw now (host test).
+int levels_to_draw();
+
 // Inside present_frame's world recorder, after dktf::record_world (GL bucket
 // order: tfrag 6/7 -> hfrag 8 -> tie 9).
 void record_world(int fb_w, int fb_h);

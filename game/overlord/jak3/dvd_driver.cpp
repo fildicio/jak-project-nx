@@ -6,6 +6,7 @@
 #include "common/log/log.h"
 #include "common/util/Assert.h"
 #include "common/util/FileUtil.h"
+#include "common/util/FsLock.h"
 
 #include "game/overlord/jak3/isocommon.h"
 #include "game/overlord/jak3/overlord.h"
@@ -389,6 +390,9 @@ void CDvdDriver::read_from_file(const jak3::Block* block) {
     }
   }
 
+  // FIX 199 (AI-assisted): like jak1/jak2 (FIX 118), every read holds the SD card lock: the loader
+  // and the game thread use the same non-thread-safe file layer.
+  SWITCH_FS_LOCK();
   FileCacheEntry* selected_entry = nullptr;
 
   // get a cache entry
@@ -612,6 +616,7 @@ void CDvdDriver::CompletionHandler(jak3::Block* block, int code) {
 }
 
 CDvdDriver::~CDvdDriver() {
+  SWITCH_FS_LOCK();
   for (auto& entry : m_file_cache) {
     if (entry.fp) {
       fclose(entry.fp);

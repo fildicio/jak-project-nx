@@ -67,6 +67,8 @@ void set_int_attrib_draws(bool on);
 #include "game/system/hid/display_manager.h"
 #include "game/system/hid/input_manager.h"
 
+extern double g_switch_frame_free_ms;  // OpenGLRenderer.cpp, read by the Loader (FIX 95/189)
+
 namespace {
 
 // T83 (AI-assisted): frame-time split, render thread only. Hardware tick counter (same
@@ -1670,6 +1672,12 @@ void DkDisplay::render() {
     m_st.max_total = std::max(m_st.max_total, total);
     const double c_wait = dk_ms(t_chain0, t_cap0), c_cap = dk_ms(t_cap0, t_cap1),
                  c_load = dk_ms(t_cap1, t_build0), c_build = dk_ms(t_build0, t_build1);
+    // FIX 189 (AI-assisted): FIX 95's "spare time" was only published by the GL renderer, so on this
+    // path it stayed at -1 and loading always took its full 7-8 ms. The waits for the GPU and for
+    // the screen are the render thread's idle time. jak1 only: jak3's desert loads need the speed.
+    if (g_game_version == GameVersion::Jak1) {
+      g_switch_frame_free_ms = c_load + ft.fence_ms + ft.acquire_ms;
+    }
     m_st.chain_wait += c_wait;
     m_st.capture += c_cap;
     m_st.loader += c_load;
@@ -1747,6 +1755,9 @@ void DkDisplay::render() {
                       (unsigned long long)dktexgpu::deferred_sync_fallbacks());
       s_tod_last = tod_now;
       prof_report();
+      const dkdev::UploadStats up = dkdev::take_upload_stats();
+      switch_run_logf("[dk] uploads %d | cpu waits %d, %.1f ms total, max %.1f ms", up.uploads,
+                      up.waits, up.wait_ms, up.max_wait_ms);  // FIX 186
       if (dk_gen2_dkgl()) {
         // §7.0 I (AI-assisted): the capture split. drain = from the dma lock to the world
         // reads (tex ops), walk = the tex-bucket walk itself (nested parts subtracted).

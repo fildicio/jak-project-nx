@@ -372,6 +372,7 @@ struct Level {
   bool rts_ok = false;
   uint64_t montage_vb = 0;  // 17 x 16 x 4 verts x 16 B
   uint64_t last_build = 0;
+  uint64_t failed_build = 0;  // FIX 200: load_level failed then; wait before the next try
   // per-frame:
   bool cam_valid = false;
   bool bucket_used[kNumBuckets] = {};
@@ -475,8 +476,13 @@ bool load_level(Level* L, const LevelData* ld, const std::string& name) {
     }
   }
   const uint32_t mont_bytes = kNumBuckets * kNumTiles * 4 * (uint32_t)sizeof(MontageVertex);
-  const dkpool::PoolBuffer mvb = pool->acquire(mont_bytes);
-  if (!mvb.ok() || !dkdev::copy_to_gpu(mvb.gpu, mont, mont_bytes).ok) {
+  // FIX 200 (AI-assisted): one buffer per slot, reused (always the same size). It was acquired again
+  // at every level load and never released.
+  if (L->montage_vb == 0) {
+    const dkpool::PoolBuffer mvb = pool->acquire(mont_bytes);
+    L->montage_vb = mvb.ok() ? mvb.gpu : 0;
+  }
+  if (L->montage_vb == 0 || !dkdev::copy_to_gpu(L->montage_vb, mont, mont_bytes).ok) {
     switch_run_logf("[dk] hfrag level %s: montage verts FAILED", name.c_str());
     return false;
   }
@@ -488,7 +494,6 @@ bool load_level(Level* L, const LevelData* ld, const std::string& name) {
   L->vert_bytes = (uint64_t)hf->vertices.size() * sizeof(tfrag3::HfragmentVertex);
   L->idx_gpu = ib->gpu;
   L->wang_id = ld->textures[hf->wang_tree_tex_id[0]];
-  L->montage_vb = mvb.gpu;
   L->tod_valid = false;
   // Render targets + tod palette are per SLOT and never freed (image memory
   // never comes back, P8): reused when a slot reloads.
@@ -522,6 +527,26 @@ bool itimes_eq(const math::Vector<s32, 4> a[4], const math::Vector<s32, 4> b[4])
 }
 
 }  // namespace
+
+void on_level_unload(uint64_t load_id) {
+  // record_world can run again without a new build_frame (no new frame from the game), so the
+  // pointer into the level must go now.
+  for (auto& L : s_lev) {
+    if (L.in_use && L.load_id == load_id) {
+      L.in_use = false;
+      L.cam_valid = false;
+      L.hf = nullptr;
+    }
+  }
+}
+
+int levels_to_draw() {
+  int n = 0;
+  for (const auto& L : s_lev) {
+    n += L.in_use && L.cam_valid;
+  }
+  return n;
+}
 
 void build_frame(Loader* loader) {
   for (auto& Lv : s_lev) {
@@ -604,9 +629,15 @@ void build_frame(Loader* loader) {
       }
     }
     if (!L->in_use || L->name != name || L->load_id != ld->load_id) {
-      if (!load_level(L, ld, name)) {
+      if (L->failed_build != 0 && s_build - L->failed_build < 60) {
+        continue;
+      }
+      const bool loaded = load_level(L, ld, name);
+      L->failed_build = loaded ? 0 : s_build;
+      if (!loaded) {
         s_diag.load_fail++;
         L->in_use = false;
+        L->hf = nullptr;
         continue;
       }
       s_stats_levels++;
@@ -702,11 +733,7 @@ void record_world(int fb_w, int fb_h) {
   if (!dkdev::hfrag_shaders_loaded() || !dkdev::hfrag_montage_shaders_loaded()) {
     return;
   }
-  bool any = false;
-  for (auto& Lv : s_lev) {
-    any = any || (Lv.in_use && Lv.cam_valid);
-  }
-  if (!any) {
+  if (levels_to_draw() == 0) {
     return;
   }
   dkring::FrameRing* ring = dkdev::ubo_ring();

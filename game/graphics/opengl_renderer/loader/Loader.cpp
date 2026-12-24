@@ -11,6 +11,8 @@
 #include "common/util/compress.h"
 
 #include "game/graphics/opengl_renderer/loader/LoaderStages.h"
+#include "game/graphics/opengl_renderer/loader/level_neighbors.h"
+#include "game/graphics/opengl_renderer/loader/loader_request.h"
 
 // FIX 55 (AI-assisted): for switch_diag_enabled(), which gates the gpu probe. Off-Switch this
 // header supplies an always-true stub, so the gate is inert on host builds.
@@ -23,6 +25,7 @@
 #if defined(__SWITCH__)
 #include "game/switch/imgui_stub.h"
 #include <unistd.h>
+#include "game/graphics/deko3d_renderer/HfragDk.h"         // FIX 200: on_level_unload
 #include "game/graphics/deko3d_renderer/dk_texture_gpu.h"  // T87: dktexgpu::release
 #include "game/graphics/pipelines/dk_device.h"             // T87: dkdev::is_up
 #else
@@ -58,7 +61,8 @@ const std::unordered_map<std::string, std::vector<std::string>> kJak1LevelAdjace
     {"beach", {"village1"}},
     {"jungle", {"village1"}},
     {"firecanyon", {"village1", "village2"}},
-    {"village2", {"firecanyon", "rolling", "sunken", "swamp", "ogre"}},
+    // FIX 189: firecanyon (where the player comes from) was first; the plaza is next to rolling.
+    {"village2", {"rolling", "sunken", "swamp", "ogre", "firecanyon"}},
     {"ogre", {"village2", "village3"}},
     {"rolling", {"village2"}},
     {"sunken", {"village2"}},
@@ -183,6 +187,9 @@ constexpr double kPfMaxFrameEmaMsJak3 = 34.0;
 // is longer than any stream-in/out pair while still short enough that a player
 // standing in a hub (where prefetch is the win) gets the neighbor cached.
 constexpr int kPfWantStableSec = 8;
+// FIX 192 (AI-assisted): in the garage at the Spargus gate the next levels are certain, so 1 s is enough.
+// The visit is only ~10 s: with 8 s the load ahead began 1 s before the door opened.
+constexpr int kPfGateStableSec = 1;
 }  // namespace
 
 Loader::Loader(const fs::path& base_path, int max_levels, GameVersion version)
@@ -255,9 +262,9 @@ void Loader::set_want_levels(const std::vector<std::string>& levels) {
   // a stale discard flag (the level finished or was already dropped) must not
   // block new prefetches forever.
   if (!m_prefetch_discard.empty() &&
-      m_initializing_tfrag3_levels.find(m_prefetch_discard) ==
-          m_initializing_tfrag3_levels.end() &&
-      m_level_to_load != m_prefetch_discard) {
+      loader_request::discard_is_done(
+          m_prefetch_discard, m_level_to_load, m_file_in_flight,
+          m_initializing_tfrag3_levels.count(m_prefetch_discard) > 0)) {
     m_prefetch_discard.clear();
   }
 
@@ -304,6 +311,20 @@ void Loader::set_want_levels(const std::vector<std::string>& levels) {
     // (FIX 46), pool allocations that actually failed (FIX 76c), and the
     // pool's free bytes at a margin above the budget logic's pressure line.
     const char* pf_blocked_by = nullptr;
+    // FIX 189 (AI-assisted): both slots full, one of them with an area the player has left behind,
+    // and a better candidate exists: give that slot back. The level becomes an ordinary retired one
+    // (evicted by pick_eviction_victim). Not on the islands: their caches are for the way back.
+    if (m_game_version == GameVersion::Jak1 && m_prefetch_resident.size() >= 2 && !m_blackout &&
+        std::none_of(levels.begin(), levels.end(),
+                     [](const std::string& d) { return d == "training" || d == "misty"; })) {
+      const std::string stale =
+          level_neighbors::find_stale(kJak1LevelAdjacency, m_learned_transitions, levels,
+                                      m_prefetch_resident);
+      if (!stale.empty() && pick_prefetch_target_locked()) {
+        m_prefetch_resident.erase(stale);
+        switch_run_logf("[pf] FIX 189 %s is far away now, freeing its slot", stale.c_str());
+      }
+    }
     // FIX 97 (AI-assisted): DON'T VOLUNTEER WORK WHILE THE GAME IS STREAMING.
     // The f96 hardware session (2026-10-09, Wasteland drive) proved the EMA
     // gate alone can't tell "healthy 30 fps" from "borderline 30 fps with the
@@ -318,9 +339,16 @@ void Loader::set_want_levels(const std::vector<std::string>& levels) {
     // the time as you walk, so this gate never opened there: the f100 jak1
     // session never prefetched once (beach 15.6 s, jungle 11.8 s visible
     // streams + hitches) - f95 behaviour restored for them.
+    // FIX 192: the garage. Give back slots held by levels that are not behind this door.
+    const bool gate = m_game_version == GameVersion::Jak3 && level_neighbors::at_gate(levels);
+    if (gate) {
+      for (auto it = m_prefetch_resident.begin(); it != m_prefetch_resident.end();) {
+        it = level_neighbors::is_gate_level(*it) ? std::next(it) : m_prefetch_resident.erase(it);
+      }
+    }
     if (m_game_version == GameVersion::Jak3 &&
         std::chrono::steady_clock::now() - m_wants_stable_since <
-            std::chrono::seconds(kPfWantStableSec)) {
+            std::chrono::seconds(gate ? kPfGateStableSec : kPfWantStableSec)) {
       pf_blocked_by = "the game is streaming levels (want-set churn)";
     } else if (!m_prefetch_discard.empty()) {
       pf_blocked_by = "a cancel is still draining";
@@ -399,6 +427,7 @@ void Loader::set_want_levels(const std::vector<std::string>& levels) {
     }
     m_level_to_load = *target;
     m_prefetch_target = *target;
+    m_prefetch_from_gate = gate;
     // FIX 86: make the start visible. `pf N cached` only moves when the level
     // finishes staging, so without this line a mid-staging cancel looks
     // exactly like a gate problem.
@@ -421,6 +450,12 @@ void Loader::set_want_levels(const std::vector<std::string>& levels) {
         target_wanted = true;
         break;
       }
+    }
+    // FIX 192: through the gate with a desert level half loaded. The game asks for its small mission
+    // level first and for this one a moment later, so finish it instead of starting over.
+    if (m_prefetch_from_gate &&
+        std::find(levels.begin(), levels.end(), "desert") != levels.end()) {
+      target_wanted = true;
     }
     if (target_wanted) {
       // PREFETCH HIT: the level we are quietly caching is exactly what the
@@ -464,7 +499,11 @@ void Loader::set_want_levels(const std::vector<std::string>& levels) {
     auto it = m_loaded_tfrag3_levels.find(lev);
     if (it == m_loaded_tfrag3_levels.end()) {
       // we haven't loaded it yet. Request this level to load and wake up the thread.
+#ifdef __SWITCH__
+      loader_request::request(lev, &m_level_to_load, &m_prefetch_discard, m_file_in_flight);
+#else
       m_level_to_load = lev;
+#endif
 #ifdef __SWITCH__
       // FIX 36 Task 3 (AI-assisted): start the "ready in" clock at request
       // time - it is read and logged when the level finishes staging, inside
@@ -528,6 +567,18 @@ std::optional<std::string> Loader::pick_prefetch_target_locked() {
            m_prefetch_retired.count(name) > 0 || m_prefetch_target == name ||
            m_initializing_tfrag3_levels.count(name) > 0 || m_level_to_load == name;
   };
+
+  // FIX 192: in the garage only the desert is behind the door. Learned routes and the table picked the
+  // palace (waspala), which was then thrown away with the door open. No cooldown here: it is no guess.
+  if (m_game_version == GameVersion::Jak3 && level_neighbors::at_gate(m_desired_levels)) {
+    for (const auto& name : level_neighbors::gate_levels()) {
+      m_prefetch_cooldown.erase(name);
+      if (!skipped(name) && fs::exists(m_base_path / fmt::format("{}.fr3", name))) {
+        return name;
+      }
+    }
+    return std::nullopt;
+  }
 
   std::string best;
   int best_count = 0;
@@ -689,6 +740,7 @@ void Loader::update_frame_budget() {
   // decision at the end of this function knows whether what we are currently
   // staging is our own prefetch.
   size_t prefetch_in_flight = 0;
+  bool gate_prefetch = false;  // FIX 192
 #endif
   {
     std::unique_lock<std::mutex> lk(m_loader_mutex);
@@ -704,6 +756,9 @@ void Loader::update_frame_budget() {
     // game actually asked for may engage it. The tier selection below still
     // sees `pending` (prefetch stages at the proven f74c catchup rate); only
     // LoadBoost is keyed off `game_pending`.
+    gate_prefetch = m_game_version == GameVersion::Jak3 &&
+                    level_neighbors::is_gate_level(m_prefetch_target) &&
+                    level_neighbors::at_gate(m_desired_levels);
     if (!m_prefetch_target.empty()) {
       if (m_initializing_tfrag3_levels.count(m_prefetch_target)) {
         prefetch_in_flight++;
@@ -898,6 +953,11 @@ void Loader::update_frame_budget() {
       pending == prefetch_in_flight) {
     want = {2.f, 256 * 1024, 512};
     mode = "pf-lean";
+    if (gate_prefetch && m_frame_gap_ema_ms < 20.0) {
+      // FIX 192: both levels must be ready within one garage visit. The frame has ~9 ms spare there.
+      want = {4.f, 1024 * 1024, 1024};
+      mode = "pf-gate";
+    }
   }
 #endif
   // FIX 52 (AI-assisted): the `|| want.tex_bytes != ...` clause is load-bearing. This
@@ -947,7 +1007,7 @@ void Loader::update_frame_budget() {
   } else if (m_blackout) {
     // frozen game: finish whatever is in flight as fast as it can go.
   } else if (prefetch_in_flight > 0) {
-    dispatch_cap = 1;
+    dispatch_cap = gate_prefetch && m_frame_gap_ema_ms < 20.0 ? 3 : 1;  // FIX 192
   } else if (m_frame_gap_ema_ms > 45.0) {
     dispatch_cap = 2;
   }
@@ -956,7 +1016,9 @@ void Loader::update_frame_budget() {
   if (!m_blackout && !m_in_update_blocking && pending > 0) {
     const double free_ms = switch_free_ms_min();
     if (free_ms >= 0) {
-      g_loader_budget.ms = (float)std::clamp(free_ms - kFreeMarginMs, 1.0, (double)want.ms);
+      // FIX 189: jak1 never goes under 2 ms, so a busy scene cannot stretch a load for ever.
+      g_loader_budget.ms = (float)level_neighbors::stream_budget_ms(
+          free_ms, kFreeMarginMs, m_game_version == GameVersion::Jak1 ? 2.0 : 1.0, want.ms);
     }
     if ((s_free_frame % 60) == 0) {
       fmt::print("[loader] FIX 95 free {:.1f}ms -> stream budget {:.1f}ms (tier {} {:.1f}ms)\n",
@@ -968,7 +1030,8 @@ void Loader::update_frame_budget() {
   // FIX 76e: published every frame (unlike the tier above, which only
   // republishes on a mode change) - the stages must see the CURRENT frame's
   // prefetch-only status, not the one from when the budget last changed.
-  g_loader_budget.prefetch_only = (!m_blackout && !m_in_update_blocking &&
+  // FIX 192: not at the gate, where each of the six big ground/map textures could wait 1.5 s.
+  g_loader_budget.prefetch_only = (!gate_prefetch && !m_blackout && !m_in_update_blocking &&
                                    prefetch_in_flight > 0 && pending == prefetch_in_flight);
 #endif
 }
@@ -1282,6 +1345,7 @@ void Loader::loader_thread() {
         return;
       }
       std::string lev = m_level_to_load;
+      m_file_in_flight = lev;
       // don't hold the lock while reading the file.
       lk.unlock();
 
@@ -1291,7 +1355,8 @@ void Loader::loader_thread() {
       // load the fr3 file
       prof().begin_event("read-file");
       Timer disk_timer;
-      auto data = file_util::read_binary_file(m_base_path / fmt::format("{}.fr3", lev));
+      // FIX 199: in slices, so sound and level streaming can use the SD card in between.
+      auto data = file_util::read_binary_file_sliced(m_base_path / fmt::format("{}.fr3", lev));
       double disk_load_time = disk_timer.getSeconds();
       prof().end_event();
 
@@ -1340,10 +1405,22 @@ void Loader::loader_thread() {
       }
       decode_level_bcn_to_rgba(*result);  // FIX 91: off the render thread
       hash_level_textures(*result);       // FIX 103: dedup keys, off the render thread
+      dkprep::LevelPrep dk_prep;
+#ifdef __SWITCH__
+      {
+        // FIX 193 (AI-assisted): plant chunks and jak1 far scenery, here instead of on the render thread
+        Timer prep_timer;
+        dkprep::build(*result, m_game_version == GameVersion::Jak1, dk_prep);
+        fmt::print("[loader] FIX 193 {} draw prep {:.1f} ms\n", lev, prep_timer.getMs());
+      }
+#endif
 
       fmt::print(
           "------------> Load from file: {:.3f}s, import {:.3f}s, decomp {:.3f}s unpack {:.3f}s\n",
           disk_load_time, import_time, decomp_time, unpack_timer.getSeconds());
+#ifdef __SWITCH__
+      switch_platform::switch_core_proof("loader", lev.c_str());
+#endif
 
       // FIX 48 (AI-assisted): this call is now a deliberate no-op. FIX 47 primed a
       // byte-swapped copy here; the swap turned out to be both wrong and
@@ -1369,16 +1446,17 @@ void Loader::loader_thread() {
       // data without publishing and without touching m_level_to_load - the
       // game's real request may already be queued in that slot - then go
       // back to waiting.
-      if (!m_prefetch_discard.empty() && m_prefetch_discard == lev) {
-        m_prefetch_discard.clear();
+      if (!loader_request::file_done(&m_level_to_load, &m_prefetch_discard, &m_file_in_flight)) {
         fmt::print("[loader] prefetch: abandoned {} after file read\n", lev);
         continue;
       }
+#else
+      m_level_to_load = "";
 #endif
       // move this level to "initializing" state.
       m_initializing_tfrag3_levels[lev] = std::make_unique<LevelData>();  // reset load state
       m_initializing_tfrag3_levels[lev]->level = std::move(result);
-      m_level_to_load = "";
+      m_initializing_tfrag3_levels[lev]->dk_prep = std::move(dk_prep);
       m_file_load_done_cv.notify_all();
     }
   } catch (std::exception& e) {
@@ -1579,8 +1657,16 @@ const std::string* Loader::pick_eviction_victim() {
   // -------------------------------------------------------------------------
   const bool at_cap = (int)m_loaded_tfrag3_levels.size() >= max_live_levels();
   const bool low_mem = loader_under_pressure();
+  // FIX 189: jak1 throws away areas that are not next to the player first. The other games keep
+  // the plain "oldest first" order.
+  auto near_player = [&](const std::string& name) {
+    return m_game_version != GameVersion::Jak1 ||
+           level_neighbors::is_neighbor(kJak1LevelAdjacency, m_learned_transitions,
+                                        m_desired_levels, name);
+  };
   const std::string* best = nullptr;
   int best_age = -1;
+  bool best_near = true;    // FIX 189
   bool cap_victim = false;  // FIX 103b
   int mem_victims = 0;      // FIX 103b
   for (auto& [name, lev] : m_loaded_tfrag3_levels) {
@@ -1611,8 +1697,10 @@ const std::string* Loader::pick_eviction_victim() {
     // evict something the game is about to want back (the churn above).
     constexpr int kMinReclaimAge = 60;  // ~1-2 s
     if (((low_mem && age >= kRetiredAge) || (at_cap && age >= kMinReclaimAge)) &&
-        age > best_age) {
+        (best == nullptr ||
+         level_neighbors::evict_before(near_player(name), age, best_near, best_age))) {
       best_age = age;
+      best_near = near_player(name);
       best = &name;
     }
     if (at_cap && age >= kMinReclaimAge) {
@@ -1704,6 +1792,9 @@ void Loader::unload_level_gpu_objects(LevelData& lev, TexturePool& tex_pool) {
   // retry_deferred_unloads when they finally unload, never before, so no
   // name is deleted while it is still drawn. Desktop (defer 0): identical to
   // the old code.
+#ifdef __SWITCH__
+  dkhfrag::on_level_unload(lev.load_id);  // FIX 200
+#endif
   std::vector<GLuint> freed_now;
   {
     std::unique_lock<std::mutex> lk(tex_pool.mutex());
@@ -1718,6 +1809,9 @@ void Loader::unload_level_gpu_objects(LevelData& lev, TexturePool& tex_pool) {
         freed_now.push_back(lev.textures[i]);
       }
     }
+    // FIX 197 (AI-assisted): several textures of a level can share one GPU id (FIX 103). While the
+    // pool still holds one of them, the id must live; retry_deferred_unloads releases it later.
+    std::erase_if(freed_now, [&](GLuint id) { return tex_pool.is_unload_deferred(id); });
   }
 
   // FIX 103 (AI-assisted): in-level dedup can put the same GL name in
@@ -1822,6 +1916,7 @@ bool Loader::reclaim_gpu_memory(TexturePool& tex_pool) {
   {
     std::unique_lock<std::mutex> lk(m_loader_mutex);
     int best_age = -1;
+    bool best_near = true;  // FIX 189: same order as pick_eviction_victim
     for (auto& [name, lev] : m_loaded_tfrag3_levels) {
       if (std::find(m_active_levels.begin(), m_active_levels.end(), name) !=
               m_active_levels.end() ||
@@ -1829,8 +1924,14 @@ bool Loader::reclaim_gpu_memory(TexturePool& tex_pool) {
               m_desired_levels.end()) {
         continue;
       }
-      if (lev->frames_since_last_used > best_age) {
+      const bool near_player =
+          m_game_version != GameVersion::Jak1 ||
+          level_neighbors::is_neighbor(kJak1LevelAdjacency, m_learned_transitions,
+                                        m_desired_levels, name);
+      if (best_age < 0 || level_neighbors::evict_before(near_player, lev->frames_since_last_used,
+                                                        best_near, best_age)) {
         best_age = lev->frames_since_last_used;
+        best_near = near_player;
         victim_name = name;
       }
     }

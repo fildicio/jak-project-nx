@@ -12,9 +12,11 @@
 
 #if defined(__SWITCH__)
 
+#include "game/graphics/pipelines/dk_upload_ring.h"
 #include "game/graphics/pipelines/dk_device.h"
 
 #include <deko3d.h>
+#include "game/switch/log_paths.h"  // FIX 186
 #include <malloc.h>
 #include <stdio.h>
 #include <string.h>
@@ -117,7 +119,8 @@ constexpr uint32_t kCmdSlice = 1024 * 1024;  // per in-flight frame
 // so the upload region starts at kFbNum * kCmdSlice and is 0x4000 (16 KB) wide.
 constexpr uint32_t kCmdUpload = 0x4000;                              // 16 KB upload command region
 constexpr uint32_t kOffUpload = kFbNum * kCmdSlice;                  // 0x20000
-constexpr uint32_t kOffStaging = kOffUpload + kCmdUpload;           // 0x24000
+// FIX 186 (AI-assisted): kSlots command + staging areas (dk_upload_ring.h), 8 x (16 KB + 2 MB).
+constexpr uint32_t kOffStaging = kOffUpload + dkupload::kSlots * kCmdUpload;
 constexpr uint32_t kStagingMax = 512 * 1024 * 4;  // up to 512x1024 RGBA splash
 // T06/T22b/T34a: descriptor region + UBO area (and, T34a, the sampler region) live in the
 // data pool after the staging buffer. The order is:
@@ -134,7 +137,7 @@ constexpr uint32_t kStagingMax = 512 * 1024 * 4;  // up to 512x1024 RGBA splash
 // must match dktexgpu::kMaxTexSlots (dk_texture_gpu.cpp), which sizes the store and the
 // s_images[] array.
 constexpr uint32_t kMaxTexImages = 4096;
-constexpr uint32_t kOffDesc = kOffStaging + kStagingMax;  // 0x224000, naturally 0x20-aligned
+constexpr uint32_t kOffDesc = kOffStaging + dkupload::kSlots * kStagingMax;  // 0x20-aligned
 constexpr uint32_t kDescBytes = 0x100 + kMaxTexImages * DK_IMAGE_DESCRIPTOR_ALIGNMENT;  // 0x20100
 constexpr uint32_t kOffUbo = kOffDesc + kDescBytes;       // 0x244100, 0x100-aligned
 constexpr uint32_t kUboBytes = 0x80000;  // T20: 512 KB UBO ring = kFbNum (2) frames x 256 KB segments
@@ -217,6 +220,11 @@ DkFence s_sliceFence[kFbNum];
 
 // T18: the per-upload fence. Initialized and waited on the same way as s_sliceFence.
 DkFence s_uploadFence;
+// FIX 186: one fence per upload slot.
+dkupload::Ring s_uploadRing;
+DkFence s_uploadSlotFence[dkupload::kSlots];
+bool s_uploadWedged = false;
+UploadStats s_uploadStats;
 
 // On-demand frame grab (AI-assisted, wifi diagnostics): R3+Plus arms a one-shot copy of
 // the presented swapchain image into a CPU-readable memblock, recorded at the end of
@@ -1168,8 +1176,12 @@ CopyResult copy_to_gpu(uint64_t gpu_dst, const void* src, uint32_t size) {
   const uint8_t* base = static_cast<const uint8_t*>(src);
   // The staging area is a CPU-visible, GPU-cached region in the data pool. Its CPU and
   // GPU addresses share the same byte offset (kOffStaging) into s_dataMem.
-  uint8_t* staging_cpu = (uint8_t*)dkMemBlockGetCpuAddr(s_dataMem) + kOffStaging;
-  const DkGpuAddr staging_gpu = dkMemBlockGetGpuAddr(s_dataMem) + kOffStaging;
+  // FIX 186: the current upload slot is never in use by the GPU; this path waits, so it stays free.
+  const uint32_t up_slot = s_uploadRing.current();
+  uint8_t* staging_cpu =
+      (uint8_t*)dkMemBlockGetCpuAddr(s_dataMem) + kOffStaging + up_slot * kStagingMax;
+  const DkGpuAddr staging_gpu =
+      dkMemBlockGetGpuAddr(s_dataMem) + kOffStaging + up_slot * kStagingMax;
   // Each chunk is at most kStagingMax bytes. Chunk count is computed with uint64 to
   // avoid a 32-bit overflow if `size + kStagingMax - 1` crosses 0xFFFFFFFF.
   const uint32_t chunk_max = (uint32_t)kStagingMax;
@@ -1187,7 +1199,7 @@ CopyResult copy_to_gpu(uint64_t gpu_dst, const void* src, uint32_t size) {
     const uint32_t chunk = (rem < chunk_max) ? rem : chunk_max;
     memcpy(staging_cpu, base + off, chunk);
     dkCmdBufClear(s_cmd);
-    dkCmdBufAddMemory(s_cmd, s_dataMem, kOffUpload, kCmdUpload);
+    dkCmdBufAddMemory(s_cmd, s_dataMem, kOffUpload + up_slot * kCmdUpload, kCmdUpload);
     dkCmdBufCopyBuffer(s_cmd, staging_gpu, dst + (DkGpuAddr)off, chunk);
     const DkQueue uq = upload_queue();  // T58
     dkQueueSubmitCommands(uq, dkCmdBufFinishList(s_cmd));
@@ -1477,6 +1489,37 @@ void record_pcrtc() {
   dkCmdBufDraw(s_cmd, DkPrimitive_Triangles, 3, 1, 0, 0);
 }
 
+// FIX 186: bounded wait for one upload slot (T51: never hang the render thread on a dead queue).
+static bool wait_upload_slot(uint32_t slot) {
+  if (s_uploadWedged) {
+    return false;
+  }
+  const u64 t0 = armGetSystemTick();
+  const DkResult r = dkFenceWait(&s_uploadSlotFence[slot], 1000000000LL);  // 1 s, in ns
+  const double ms = ms_since(t0);
+  s_uploadStats.waits++;
+  s_uploadStats.wait_ms += ms;
+  if (ms > s_uploadStats.max_wait_ms) {
+    s_uploadStats.max_wait_ms = ms;
+  }
+  if (r != DkResult_Success) {
+    s_uploadWedged = true;
+    switch_run_logf("[dk] upload fence wait FAILED (DkResult %d) - uploads disabled", (int)r);
+    return false;
+  }
+  return true;
+}
+
+static void wait_uploads() {
+  s_uploadRing.drain(wait_upload_slot);
+}
+
+UploadStats take_upload_stats() {
+  const UploadStats r = s_uploadStats;
+  s_uploadStats = {};
+  return r;
+}
+
 FrameTiming present_frame(bool show_splash) {
   FrameTiming ft{};
   if (!s_up) {
@@ -1627,6 +1670,7 @@ FrameTiming present_frame(bool show_splash) {
   ft.record_ms = ms_since(t);
 
   t = armGetSystemTick();
+  wait_uploads();  // FIX 186: this frame may sample textures uploaded since the last one
   dkQueueSubmitCommands(s_queue, list);
   dkQueuePresentImage(s_queue, s_swap, img);
   s_prevImg = img;
@@ -1656,36 +1700,41 @@ DkDevice device_handle() { return s_dev; }
 DkQueue queue_handle() { return s_queue; }
 DkCmdBuf cmd_handle() { return s_cmd; }
 
-uint8_t* staging_cpu() { return (uint8_t*)dkMemBlockGetCpuAddr(s_dataMem) + kOffStaging; }
-DkGpuAddr staging_gpu() { return dkMemBlockGetGpuAddr(s_dataMem) + kOffStaging; }
+// FIX 186: these three move to the next slot after every submit_upload_cmds: never keep the result.
+uint8_t* staging_cpu() {
+  return (uint8_t*)dkMemBlockGetCpuAddr(s_dataMem) + kOffStaging +
+         s_uploadRing.current() * kStagingMax;
+}
+DkGpuAddr staging_gpu() {
+  return dkMemBlockGetGpuAddr(s_dataMem) + kOffStaging + s_uploadRing.current() * kStagingMax;
+}
 uint8_t* data_cpu() { return (uint8_t*)dkMemBlockGetCpuAddr(s_dataMem); }
 
-uint32_t upload_cmd_off() { return kOffUpload; }
+uint32_t upload_cmd_off() { return kOffUpload + s_uploadRing.current() * kCmdUpload; }
 uint32_t upload_cmd_size() { return kCmdUpload; }
 
 // T51 (AI-assisted): bounded wait. The T49 hardware run hung forever on the first texture
 // upload (dkFenceWait(-1) never returned, render thread frozen, no log). A 1 s timeout turns
 // that into one log line + "skip": after a timeout the queue is treated as wedged and every
 // later upload is refused (returns false) instead of submitting more work behind it.
+// FIX 186 (AI-assisted): no longer waits for this copy; see dk_upload_ring.h. The frame submit waits
+// (wait_uploads). gk_dksyncupload.txt in the game's folder = wait for every copy, as before.
 bool submit_upload_cmds(DkCmdList list) {
-  static bool s_wedged = false;
-  if (s_wedged) {
+  if (s_uploadWedged) {
     return false;
   }
+  static const bool s_sync = access(SWITCH_LOG_PATH("gk_dksyncupload.txt"), F_OK) == 0;
+  DkFence* fence = &s_uploadSlotFence[s_uploadRing.current()];
   const DkQueue uq = upload_queue();  // T58
   dkQueueSubmitCommands(uq, list);
-  dkQueueSignalFence(uq, &s_uploadFence, /*flush*/ true);
+  dkQueueSignalFence(uq, fence, /*flush*/ true);
   // T52 (AI-assisted) ROOT CAUSE of the T49/T51 upload hang: dkQueueSignalFence's `flush`
   // only flushes GPU CACHES; the commands stay in the CPU-side queue until dkQueueFlush.
   // deko3d's own dkQueueWaitIdle = signalFence(true) + flush() + wait (dk_queue.cpp L359).
   dkQueueFlush(uq);
-  const DkResult r = dkFenceWait(&s_uploadFence, 1000000000LL);  // 1 s, in ns
-  if (r != DkResult_Success) {
-    s_wedged = true;
-    switch_run_logf("[dk] upload fence wait FAILED (DkResult %d) - uploads disabled", (int)r);
-    return false;
-  }
-  return true;
+  s_uploadStats.uploads++;
+  const bool ok = s_uploadRing.submitted(wait_upload_slot);
+  return s_sync ? s_uploadRing.drain(wait_upload_slot) && ok : ok;
 }
 
 // T22b: P2.3 texture-pool accessors. The image-descriptor slot i for a live texture

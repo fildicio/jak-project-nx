@@ -72,10 +72,12 @@ struct alignas(16) Arm64SavedRegisters {
   u64 x27 = 0;
   u64 sp = 0;
   std::array<std::array<u64, 2>, 8> vectors = {};
+  u64 x25 = 0;
+  u64 x26 = 0;
 };
 
 static_assert(offsetof(Arm64SavedRegisters, vectors) == 48);
-static_assert(sizeof(Arm64SavedRegisters) == 176);
+static_assert(sizeof(Arm64SavedRegisters) == 192);
 
 extern "C" u64 arm64_test_clobber_goal_registers();
 extern "C" u64 arm64_test_preservation_probe(Arm64SavedRegisters* out,
@@ -105,6 +107,8 @@ asm(".text\n"
     "mov x21, #0xbbbb\n"
     "mov x22, #0xcccc\n"
     "mov x27, #0xdddd\n"
+    "mov x25, #0xeeee\n"
+    "mov x26, #0xffff\n"
     "mov x0, #42\n"
     "ret\n"
     ".p2align 2\n"
@@ -114,6 +118,7 @@ asm(".text\n"
     "mov x29, sp\n"
     "stp x20, x21, [sp, #-16]!\n"
     "stp x22, x27, [sp, #-16]!\n"
+    "stp x25, x26, [sp, #-16]!\n"
     "sub sp, sp, #128\n"
     "stp q8, q9, [sp]\n"
     "stp q10, q11, [sp, #32]\n"
@@ -126,6 +131,8 @@ asm(".text\n"
     "mov x21, #0x2121\n"
     "mov x22, #0x2222\n"
     "mov x27, #0x2727\n"
+    "mov x25, #0x2525\n"
+    "mov x26, #0x2626\n"
     "movi v8.16b, #0x18\n"
     "movi v9.16b, #0x19\n"
     "movi v10.16b, #0x1a\n"
@@ -180,11 +187,13 @@ asm(".text\n"
     "stp q10, q11, [x9, #80]\n"
     "stp q12, q13, [x9, #112]\n"
     "stp q14, q15, [x9, #144]\n"
+    "stp x25, x26, [x9, #176]\n"
     "ldp q8, q9, [sp, #32]\n"
     "ldp q10, q11, [sp, #64]\n"
     "ldp q12, q13, [sp, #96]\n"
     "ldp q14, q15, [sp, #128]\n"
     "add sp, sp, #160\n"
+    "ldp x25, x26, [sp], #16\n"
     "ldp x22, x27, [sp], #16\n"
     "ldp x20, x21, [sp], #16\n"
     "ldp x29, x30, [sp], #16\n"
@@ -274,6 +283,8 @@ TEST(ARM64Trampolines, preserves_native_saved_registers) {
     EXPECT_EQ(saved.x21, 0x2121u);
     EXPECT_EQ(saved.x22, 0x2222u);
     EXPECT_EQ(saved.x27, 0x2727u);
+    EXPECT_EQ(saved.x25, 0x2525u);
+    EXPECT_EQ(saved.x26, 0x2626u);
     EXPECT_EQ(saved.sp & 15, 0u);
     for (u64 i = 0; i < saved.vectors.size(); i++) {
       u64 expected = (0x18 + i) * 0x0101010101010101ull;

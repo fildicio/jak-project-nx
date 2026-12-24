@@ -54,6 +54,15 @@ void set_swap_interval(unsigned interval);
 //! Upload the boot splash (RGBA8, row-major, top row first). Copies the pixels.
 bool upload_splash(const unsigned char* rgba, int width, int height);
 
+//! FIX 186: texture uploads since the last call, and the time the CPU waited for them.
+struct UploadStats {
+  int uploads = 0;
+  int waits = 0;
+  double wait_ms = 0;
+  double max_wait_ms = 0;
+};
+UploadStats take_upload_stats();
+
 //! Result of a copy_to_gpu() call.
 struct CopyResult {
   bool ok = false;

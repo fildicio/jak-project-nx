@@ -69,6 +69,30 @@ const dkpool::PoolBuffer* dk_loader_buffer_find(GLuint id) {
   return it == g_vbufs.end() ? nullptr : &it->second;
 }
 
+// FIX 191: read back what a draw's index range really holds (fake GPU memory, base 0x200000000).
+const u32* dk_replay_indices(u64 gpu) {
+  return reinterpret_cast<const u32*>(g_gpu_mem.data() + (gpu - 0x200000000ull));
+}
+
+// FIX 200: give the hfrag pass a level made by a test.
+void dktf_host_set_level(const char* name, std::unique_ptr<LevelData> ld) {
+  if (g_gpu_mem.empty()) {
+    g_gpu_mem.assign(64u << 20, 0);
+    g_pool.init(g_gpu_mem.data(), 0x200000000ull, (uint32_t)g_gpu_mem.size());
+  }
+  if (ld) {
+    for (GLuint* id : {&ld->hfrag_vertices, &ld->hfrag_indices}) {
+      *id = g_next_buf++;
+      dkpool::PoolBuffer pb;
+      pb.id = *id;
+      pb.gpu = 0x100000000ull + (u64)*id * 0x1000000ull;
+      g_vbufs[*id] = pb;
+    }
+    ld->load_id = g_next_load++;
+  }
+  g_levels[name] = std::move(ld);
+}
+
 // Same steps as Loader's level load (decompress + deserialize), minus every GPU upload.
 const LevelData* dktf_host_level(const char* name) {
   auto it = g_levels.find(name);
@@ -144,6 +168,7 @@ const LevelData* dktf_host_level(const char* name) {
     g_vbufs[id] = pb;
     ld->shrub_vertex_data.push_back(id);
   }
+  dkprep::build(*ld->level, true, ld->dk_prep);  // FIX 193: Loader::loader_thread does this
   {
     // T78: merc vertex/index buffers + model lookup (Loader MercLoaderStage).
     auto& merc = ld->level->merc_data;

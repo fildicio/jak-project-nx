@@ -477,6 +477,25 @@ void TexturePool::note_draw_id(u64 gpu_id) {
   }
 }
 
+/*!
+ * FIX 197 (AI-assisted): several pool entries can share one GPU id (FIX 103 dedup).
+ */
+bool TexturePool::is_unload_deferred(u64 gpu_id) const {
+  return std::any_of(m_deferred_unloads.begin(), m_deferred_unloads.end(),
+                     [&](const auto& d) { return d.gpu_id == gpu_id; });
+}
+
+/*!
+ * Remove every copy with this GPU id from an entry (dedup can give the same id twice).
+ */
+void TexturePool::remove_gpu_copies(GpuTexture& texture, u64 gpu_id) {
+  std::erase_if(texture.gpu_textures, [&](const auto& a) { return a.gl == gpu_id; });
+  if (texture.gpu_textures.empty()) {
+    texture.is_placeholder = true;
+  }
+  refresh_links(texture);
+}
+
 bool TexturePool::unload_texture_if_idle(PcTextureId tex_id, u64 gpu_id) {
   // FIX 124 (AI-assisted): see the header block. Caller holds the pool mutex
   // (Loader::unload_level_gpu_objects) and runs on the render thread -- the
@@ -492,6 +511,12 @@ bool TexturePool::unload_texture_if_idle(PcTextureId tex_id, u64 gpu_id) {
     // reference this id, so telling the caller to delete it is right.
     return true;
   }
+  const size_t copies =
+      std::count_if(tex->gpu_textures.begin(), tex->gpu_textures.end(),
+                    [&](const auto& a) { return a.gl == gpu_id; });
+  if (copies == 0) {
+    return true;  // FIX 197: already removed with an identical copy
+  }
   u64 age = m_draw_frame - tex->last_draw_frame;
   if (gpu_id < m_id_draw_stamps.size()) {
     const u64 id_age = m_draw_frame - m_id_draw_stamps[gpu_id];
@@ -505,17 +530,21 @@ bool TexturePool::unload_texture_if_idle(PcTextureId tex_id, u64 gpu_id) {
   // for the slot-guard window instead of the draw-stamp window. A copy that
   // is not the last one can never blacken anything: unload it as before.
   const bool last_linked_copy =
-      tex->gpu_textures.size() == 1 && (!tex->slots.empty() || !tex->mt4hh_slots.empty());
+      tex->gpu_textures.size() == copies && (!tex->slots.empty() || !tex->mt4hh_slots.empty());
   const u32 guard = last_linked_copy ? m_slot_guard_frames : m_defer_frames;
   if (age > guard) {
-    unload_texture(tex_id, gpu_id);
+#if defined(__SWITCH__)
+    switch_run_logf("[pool] unload %u/%u", tex_id.page, tex_id.tex);
+#endif
+    remove_gpu_copies(*tex, gpu_id);
     return true;
   }
   // Still drawn: keep the GPU id and retry once the page goes idle. A page can
   // appear twice in a level's list (FIX 103 dedup) and two levels can unload
   // the same shared page in one frame -- queue it exactly once.
+  // FIX 197: once per (entry, id): two entries can share an id, and both must be cleaned up.
   for (const auto& d : m_deferred_unloads) {
-    if (d.gpu_id == gpu_id) {
+    if (d.gpu_id == gpu_id && d.tex_id.page == tex_id.page && d.tex_id.tex == tex_id.tex) {
       return false;
     }
   }
@@ -571,28 +600,25 @@ size_t TexturePool::retry_deferred_unloads(std::vector<u64>& out_released) {
       // guard here -- a deferred unload must not release the last copy of a
       // still-linked entry just because the page went draw-idle (blackouts
       // idle everything; the game re-draws the tbp when gameplay resumes).
+      const size_t copies =
+          std::count_if(tex->gpu_textures.begin(), tex->gpu_textures.end(),
+                        [&](const auto& a) { return a.gl == d.gpu_id; });
       const u32 guard =
-          (tex->gpu_textures.size() == 1 && (!tex->slots.empty() || !tex->mt4hh_slots.empty()))
+          (tex->gpu_textures.size() == copies && (!tex->slots.empty() || !tex->mt4hh_slots.empty()))
               ? m_slot_guard_frames
               : m_defer_frames;
       if (age > guard) {
         // The same teardown unload_texture does, from the retry path.
-        auto it = std::find_if(tex->gpu_textures.begin(), tex->gpu_textures.end(),
-                               [&](const auto& a) { return a.gl == d.gpu_id; });
-        if (it != tex->gpu_textures.end()) {
-          tex->gpu_textures.erase(it);
-        }
-        if (tex->gpu_textures.empty()) {
-          tex->is_placeholder = true;
-        }
-        refresh_links(*tex);
+        remove_gpu_copies(*tex, d.gpu_id);
         release = true;
       }
     }
     if (release) {
-      out_released.push_back(d.gpu_id);
       m_deferred_unloads[i] = m_deferred_unloads.back();
       m_deferred_unloads.pop_back();
+      if (!is_unload_deferred(d.gpu_id)) {
+        out_released.push_back(d.gpu_id);  // FIX 197: only when no other entry needs the id
+      }
 #if defined(__SWITCH__)
       // FIX 124/133 (AI-assisted): rare event -- logs unconditionally (see
       // the give-site note).

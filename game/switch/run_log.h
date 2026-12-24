@@ -29,7 +29,9 @@
 #include <unistd.h>
 
 #include "common/util/FsLock.h"
+#include "game/switch/log_buffer.h"
 #include "game/switch/log_paths.h"
+#include "game/switch/log_writer.h"
 
 /*!
  * FIX 7s -- live network log. Defined in game/switch/platform.cpp.
@@ -186,43 +188,44 @@ inline bool switch_run_log_sync_every_line() {
  * exits, fatal paths - still flush immediately and still wait for the lock, because for
  * those an unflushed line is a lost clue.
  */
-inline void switch_run_log_flush_locked(int& fd, char* pending, int& len, long long ms) {
-  if (len <= 0) {
-    return;
+inline SwitchLogBuffer& switch_run_log_buffer() {
+  static SwitchLogBuffer s_buffer("log");
+  return s_buffer;
+}
+
+/*!
+ * FIX 184: called by the background writer every 2 s, and directly by a thread that logs a forensic
+ * line. LOCK ORDER (FIX 7l): filesystem lock first, then the log mutex inside take(). The lock is
+ * held until the text is on the card, so two flushes can neither overlap nor swap their order.
+ */
+inline void switch_run_log_flush(int lock_ms) {
+  if (!switch_fs_mutex().try_lock_for(std::chrono::milliseconds(lock_ms))) {
+    return;  // the card is busy: the text stays buffered for the next flush
   }
-  if (fd < 0) {
-    fd = open(SWITCH_LOG_PATH("gk_run_log.txt"), O_WRONLY | O_CREAT | O_APPEND, 0644);
-  }
-  if (fd >= 0) {
-    // FIX 7d: a write() that starts failing (fd smashed by an fsdev race) used to fail
-    // silently forever. Drop the fd on failure so the next flush re-opens the file.
-    if (write(fd, pending, len) < 0) {
-      close(fd);
-      fd = -1;
-    } else {
-      // FIX 7w: fsync is a synchronous flush to the card; keep it on a timer.
-      static long long s_last_sync_ms = 0;
-      if (switch_run_log_sync_every_line() || ms - s_last_sync_ms >= 1000) {
-        s_last_sync_ms = ms;
-        fsync(fd);
+  static int s_fd = -1;  // opened on first use, kept for the whole session
+  int len = 0;
+  const char* text = switch_run_log_buffer().take(&len);
+  if (len > 0) {
+    if (s_fd < 0) {
+      s_fd = open(SWITCH_LOG_PATH("gk_run_log.txt"), O_WRONLY | O_CREAT | O_APPEND, 0644);
+    }
+    if (s_fd >= 0) {
+      // FIX 7d: a write() that starts failing (fd smashed by an fsdev race) used to fail
+      // silently forever. Drop the fd on failure so the next flush re-opens the file.
+      if (write(s_fd, text, len) < 0) {
+        close(s_fd);
+        s_fd = -1;
+      } else {
+        fsync(s_fd);
       }
     }
   }
-  len = 0;
+  switch_fs_mutex().unlock();
 }
 
 inline void switch_run_logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 inline void switch_run_logf(const char* fmt, ...) {
-  static std::mutex s_mtx;
-  static int s_fd = -1;  // opened on first use, kept for the whole session
   static const std::chrono::steady_clock::time_point s_t0 = std::chrono::steady_clock::now();
-  // FIX 40: lines live here until a flush. 64 KB is ~400 lines, far more than the ~20 a
-  // report block produces, so a busy card never costs us data.
-  static char s_pending[64 * 1024];
-  static int s_pending_len = 0;
-  static long long s_last_flush_ms = 0;
-  static int s_dropped = 0;       // lines lost to a full buffer, reported on the next flush
-  static bool s_noted_busy = false;  // one LOCKBUSY note per flush window, not per line
 
   // FIX 137b (AI-assisted, J14): 512 was too small for the dkgl stats line -- it grew past
   // 512 chars with FIX 135/136 (the `late` and `revblit` tails), and HW logs showed the
@@ -253,72 +256,24 @@ inline void switch_run_logf(const char* fmt, ...) {
                         strstr(buf, "[exit]") || strstr(buf, "fatal") ||
                         strstr(buf, "FATAL") || strstr(buf, "abort");
 
-  // FIX 41 (AI-assisted): the ordinary path must not touch the filesystem lock at all.
-  // FIX 40 buffered the writes but still asked for the lock on every line with a 2 ms
-  // timeout, and while an area is streaming that lock is held almost continuously - so a
-  // 20-line report could still burn 40 ms of pure waiting. Appending to the buffer needs
-  // nothing but the log mutex.
-  bool flush_due = false;
+  // FIX 7s: the network channel goes first and outside the fd path. It shares nothing
+  // with fsdev, so it keeps reporting even when SD logging is wedged.
   {
-    std::lock_guard<std::mutex> lk(s_mtx);
-    // FIX 7s: the network channel goes first and outside the fd path. It shares nothing
-    // with fsdev, so it keeps reporting even when SD logging is wedged.
+    static std::mutex s_net_mtx;
+    std::lock_guard<std::mutex> lk(s_net_mtx);
     switch_net_log_write(buf, n);
-    if (s_pending_len + n <= (int)sizeof(s_pending)) {
-      memcpy(s_pending + s_pending_len, buf, n);
-      s_pending_len += n;
-    } else {
-      s_dropped++;
-    }
-    flush_due = forensic || s_pending_len > (int)sizeof(s_pending) - 1024 ||
-                (ms - s_last_flush_ms) >= 2000;
   }
-  if (!flush_due) {
+  switch_run_log_buffer().append(buf, n);
+  if (forensic) {
+    switch_run_log_flush(500);
     return;
   }
-
-  // FIX 7l -- LOCK ORDER: filesystem lock first, then the log mutex. Callers such as
-  // sceOpen() hold the fs lock across their body and then log, so taking them the other
-  // way round is an AB-BA deadlock. SWITCH_FS_LOCK() is recursive, so a caller that
-  // already owns it simply re-enters. Note the append above only ever takes s_mtx and
-  // never waits for anything while holding it, so it cannot participate in a cycle.
-  const bool got_fs =
-      switch_fs_mutex().try_lock_for(std::chrono::milliseconds(forensic ? 500 : 2));
-  if (!got_fs) {
-    // The card is busy. Keep buffering; the next line will try again. Only note who is
-    // holding it, and only once per flush window, so a freeze is still visible.
-    std::lock_guard<std::mutex> lk(s_mtx);
-    if (!s_noted_busy) {
-      s_noted_busy = true;
-      const char* owner = switch_fs_owner_label().load(std::memory_order_relaxed);
-      const long long since = switch_fs_owner_since_ms().load(std::memory_order_relaxed);
-      char note[160];
-      int nn = snprintf(note, sizeof(note), "[LOCKBUSY owner=%s held_for=%lldms]\n",
-                        owner ? owner : "(null)", switch_fs_now_ms() - since);
-      if (nn > 0 && s_pending_len + nn <= (int)sizeof(s_pending)) {
-        memcpy(s_pending + s_pending_len, note, nn);
-        s_pending_len += nn;
-      }
-    }
-    return;
+  // FIX 41/184: the ordinary path never touches the filesystem; the writer thread does.
+  static std::atomic<bool> s_registered{false};
+  if (!s_registered.exchange(true)) {
+    switch_log_writer_register(0, switch_run_log_flush,
+                               [] { return switch_run_log_buffer().pending(); });
   }
-  {
-    std::lock_guard<std::mutex> lk(s_mtx);
-    s_last_flush_ms = ms;
-    s_noted_busy = false;
-    if (s_dropped > 0) {
-      char note[96];
-      int nn = snprintf(note, sizeof(note), "[log] %d lines dropped (buffer full)\n",
-                        s_dropped);
-      if (nn > 0 && s_pending_len + nn <= (int)sizeof(s_pending)) {
-        memcpy(s_pending + s_pending_len, note, nn);
-        s_pending_len += nn;
-      }
-      s_dropped = 0;
-    }
-    switch_run_log_flush_locked(s_fd, s_pending, s_pending_len, ms);
-  }
-  switch_fs_mutex().unlock();
 }
 
 #else

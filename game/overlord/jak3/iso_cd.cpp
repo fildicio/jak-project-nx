@@ -5,6 +5,7 @@
 #include "common/log/log.h"
 #include "common/util/Assert.h"
 #include "common/util/FileUtil.h"
+#include "common/util/FsLock.h"
 
 #include "game/overlord/jak3/iso.h"
 #include "game/overlord/jak3/isocommon.h"
@@ -383,6 +384,7 @@ ISOFileDef* CISOCDFileSystem::FindIN(const jak3::ISOName* name) {
 int CISOCDFileSystem::GetLength(const jak3::ISOFileDef* file) {
   // actually open the file and get the length, in case it changed.
   // return file->length;
+  SWITCH_FS_LOCK();  // FIX 199
   file_util::assert_file_exists(file->full_path.c_str(), "CISOCDFileSystem GetLength");
   FILE* fp = file_util::open_file(file->full_path.c_str(), "rb");
   ASSERT(fp);
@@ -488,6 +490,7 @@ void CISOCDFileSystem::DvdDriverCallback(int) {
  * just search for files in the appropriate out folder.
  */
 void CISOCDFileSystem::ReadDirectory() {
+  SWITCH_FS_LOCK();  // FIX 199
   for (const auto& f :
        fs::directory_iterator(file_util::get_jak_project_dir() / "out" / "jak3" / "iso")) {
     if (f.is_regular_file()) {
@@ -511,6 +514,7 @@ void CISOCDFileSystem::ReadDirectory() {
  * Load the "Music Tweaks" file, which contains a volume setting per music track.
  */
 void CISOCDFileSystem::LoadMusicTweaks() {
+  SWITCH_FS_LOCK();  // FIX 199
   ISOName tweakname;
   MakeISOName(&tweakname, "TWEAKVAL.MUS");
   auto file = g_ISOCDFileSystem->FindIN(&tweakname);

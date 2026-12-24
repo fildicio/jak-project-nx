@@ -422,6 +422,19 @@ void Tie3::render_from_another(SharedRenderState* render_state,
   draw_matching_draws_for_all_trees(lod(), m_common_data.settings, render_state, prof, category);
 }
 
+bool Tie3::has_category_draws(const SharedRenderState* render_state,
+                              tfrag3::TieCategory category) const {
+  if (!m_has_level || render_state->frame_idx != m_common_data.frame_idx) {
+    return false;
+  }
+  for (const auto& tree : m_trees.at(lod())) {
+    if (tree.category_draw_indices[(int)category] < tree.category_draw_indices[(int)category + 1]) {
+      return true;
+    }
+  }
+  return false;
+}
+
 void Tie3::draw_matching_draws_for_all_trees(int geom,
                                              const TfragRenderSettings& settings,
                                              SharedRenderState* render_state,

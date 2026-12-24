@@ -1758,6 +1758,24 @@ void log_bad_bucket(const void* data, int bucket, u32 slot, u32 off, u64 tag, co
   }
 }
 
+// FIX 185 (AI-assisted): jak2's tie TRANS / WATER category buckets have an empty chain by design:
+// Tie3AnotherCategory draws from its master's data. FIX 165 skipped them as empty, so jak2 lost
+// every semi-transparent TIE (the Drill Platform mesh floors, water shine). jak3 stays skipped:
+// the native TieDk draws those categories there.
+bool draws_without_dma(const BucketRenderer* r) {
+  if (g_game_version != GameVersion::Jak2) {
+    return false;
+  }
+  for (const auto& cat : s_tie_cats) {
+    for (const auto& tie : cat) {
+      if (tie.get() == r) {
+        return tie->has_draws(s_srs.get());
+      }
+    }
+  }
+  return false;
+}
+
 void run_bucket(BucketRenderer* r, const void* data, u32 buckets_base, int bucket, int list_idx) {
   s_cur_bucket = list_idx;
   s_lists[list_idx].segs.clear();
@@ -1778,7 +1796,7 @@ void run_bucket(BucketRenderer* r, const void* data, u32 buckets_base, int bucke
   const u32 slot165 = buckets_base + 16 * (u32)bucket;
   if (bucket < 1000 && !sky_halfres_wants(bucket) &&
       !(s_bucket_ids == s_jak3_ids && bucket == (int)jak3::BucketId::TEX_HUD_HUD_ALPHA) &&
-      bucket_chain_inert(data, slot165, slot165 + 16)) {
+      bucket_chain_inert(data, slot165, slot165 + 16) && !draws_without_dma(r)) {
     s_lists[list_idx].draws = 0;
     s_empty_skips++;
     s_cur_bucket = -1;

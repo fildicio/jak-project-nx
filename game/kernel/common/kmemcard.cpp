@@ -359,6 +359,34 @@ u32 mc_checksum(Ptr<u8> data, s32 size) {
 }
 
 /*!
+ * FIX 195 (AI-assisted): is this bank file (header + data + footer) complete and undamaged?
+ * A crash or power loss during a save leaves a short or half-written file behind.
+ */
+static bool mc_bank_is_intact(const u8* file_data) {
+  const u32 bank_size = BANK_SIZE[g_game_version];
+  const auto* h = (const McHeader*)file_data;
+  const auto* f = (const McHeader*)(file_data + sizeof(McHeader) + bank_size);
+  if (h->save_count2 != h->save_count || f->save_count != h->save_count ||
+      f->save_count2 != h->save_count) {
+    mc_print("bad save count");
+    return false;
+  }
+  if (h->magic != MEM_CARD_MAGIC || f->magic != MEM_CARD_MAGIC) {
+    mc_print("bad magic");
+    return false;
+  }
+  if (h->checksum != f->checksum) {
+    mc_print("corrupted checksum");
+    return false;
+  }
+  if (mc_checksum_bytes((const u8*)(h + 1), bank_size) != h->checksum) {
+    mc_print("failed checksum");
+    return false;
+  }
+  return true;
+}
+
+/*!
  * PC port function that returns whether a given bank ID's file exists or not.
  */
 bool file_is_present(int id, int bank = 0) {
@@ -438,6 +466,7 @@ struct McHeaderCache {
   bool valid = false;
   uintmax_t size = 0;
   s64 mtime = 0;
+  bool intact = false;  // FIX 195
   u32 save_count = 0;
   u8 preview[64] = {};
 };
@@ -466,13 +495,19 @@ static const McHeaderCache* mc_get_header_cached(int bank_idx, const fs::path& p
   if (c.valid && c.size == sz && c.mtime == mts) {
     return &c;  // unchanged -- no SD read at all
   }
-  const auto bankdata = file_util::read_binary_file(path.string());
-  if (bankdata.size() < sizeof(McHeader)) {
+  std::vector<u8> bankdata;
+  try {
+    bankdata = file_util::read_binary_file(path.string());
+  } catch (const std::exception& e) {
+    mc_print("could not read bank {}: {}", bank_idx, e.what());
+  }
+  if ((int)bankdata.size() < mc_get_total_bank_size(g_game_version)) {
     c.valid = false;
     return nullptr;
   }
   const auto* h = reinterpret_cast<const McHeader*>(bankdata.data());
   c.save_count = h->save_count;
+  c.intact = mc_bank_is_intact(bankdata.data());
   memcpy(c.preview, h->preview_data, 64);
   c.size = sz;
   c.mtime = mts;
@@ -522,53 +557,46 @@ void mc_mark_card_dirty() {
   s_mc_rescan_frames = 4;
 }
 
+/*!
+ * FIX 195 (AI-assisted): look at both bank files of a slot and pick the newest undamaged one.
+ * Before, a damaged first file hid a good second one ("empty" slot, and the next save got a lower
+ * count than the old one, so loading returned the old save).
+ */
+static void mc_refresh_slot(s32 file) {
+  const McHeaderCache* banks[2] = {nullptr, nullptr};
+  for (int b = 0; b < 2; b++) {
+    if (file_is_present(file, b)) {
+      banks[b] =
+          mc_get_header_cached(file * 2 + b, mc_get_filename(g_game_version, 4 + file * 2 + b));
+    }
+  }
+  const bool ok[2] = {banks[0] && banks[0]->intact, banks[1] && banks[1]->intact};
+  auto& slot = mc_files[file];
+  slot.present = banks[0] || banks[1];
+  if (ok[0] || ok[1]) {
+    const int best = !ok[0] || (ok[1] && banks[1]->save_count >= banks[0]->save_count);
+    slot.last_saved_bank = best;
+    slot.most_recent_save_count = banks[best]->save_count;
+    memcpy(slot.data, banks[best]->preview, 64);
+  } else if (slot.present) {
+    // only damaged files: show the slot, and let the next save start again at bank 0, count 1.
+    slot.last_saved_bank = 1;
+    slot.most_recent_save_count = 0;
+    memcpy(slot.data, banks[0] ? banks[0]->preview : banks[1]->preview, 64);
+  }
+}
+
 void pc_update_card() {
   if (s_mc_rescan_frames <= 0) {
     return;  // mc_files[] is current; no filesystem access on the GOAL thread
   }
   s_mc_rescan_frames--;
   mc_print_poll("update-card: begin");
-  // int highest_save_count = 0;
   mc_last_file = -1;
+  // FIX 39a: one slot per call, the others are refreshed on the next three frames.
   static s32 s_next_slot = 0;
-  const s32 only_slot = s_next_slot;
+  mc_refresh_slot(s_next_slot);
   s_next_slot = (s_next_slot + 1) % 4;
-  for (s32 file = 0; file < 4; file++) {
-    if (file != only_slot) {
-      continue;  // refreshed on one of the next three frames
-    }
-    auto bankname = mc_get_filename(g_game_version, 4 + file * 2);
-    mc_files[file].present = file_is_present(file);
-    if (mc_files[file].present) {
-      const auto* h1 = mc_get_header_cached(file * 2, bankname);
-      if (!h1) {
-        mc_files[file].present = 0;
-        continue;
-      }
-      const McHeaderCache* chosen = h1;
-      bool used_second = false;
-      if (file_is_present(file, 1)) {
-        auto bankname2 = mc_get_filename(g_game_version, 1 + 4 + file * 2);
-        const auto* h2 = mc_get_header_cached(file * 2 + 1, bankname2);
-        if (h2 && h2->save_count > h1->save_count) {
-          // use most recent bank here.
-          chosen = h2;
-          used_second = true;
-        }
-      }
-
-      // banks chosen and checked. copy data and set info.
-      mc_files[file].last_saved_bank = used_second;
-      mc_files[file].most_recent_save_count = chosen->save_count;
-
-      memcpy(mc_files[file].data, chosen->preview, 64);
-
-      // if (mc_files[file].most_recent_save_count > highest_save_count) {
-      //  mc_last_file = file;
-      //  highest_save_count = mc_files[file].most_recent_save_count;
-      // }
-    }
-  }
   mc_print_poll("update-card: done");
 }
 
@@ -589,8 +617,7 @@ void pc_update_card() {
 //   1. redundant saves are skipped outright (FIX 35a): Jak 2 auto-saves on
 //      every tutorial hint with near-identical payloads. The bank is
 //      checksummed and if the card already holds those exact bytes, success is
-//      reported without touching the SD card (the mc_files bookkeeping still
-//      flips banks / bumps save counts exactly like a real save);
+//      reported without writing (FIX 195: bank and save count stay unchanged);
 //   2. real saves become a state machine driven by MC_run() (FIX 35b), one
 //      cheap step per frame: OPEN -> WRITE_HEADER -> WRITE_PAYLOAD in
 //      MC_SAVE_SLICE_BYTES slices -> WRITE_FOOTER -> FSYNC -> CLOSE -> APPLY.
@@ -647,99 +674,51 @@ static McAsyncResult mc_worker_load(const McLoadRequest& req) {
   // only touched by the GOAL thread when the result is applied in MC_run().
   std::vector<u8> staging(2 * read_size, 0);
 
-  auto bank_path = [&](int bank) {
-    return mc_get_filename(g_game_version, req.file_idx * 2 + 4 + bank);
-  };
-
-  // same fsdev thread-safety story as the save path: an IO failure surfaces as
-  // INTERNAL_ERROR and is transient, so retry from a fresh FILE*. Results that
-  // come from actually inspecting the loaded data (READ_ERROR, NEW_GAME, ...)
-  // are real and are not retried.
-  bool io_ok = false;
-  bool have_second = false;
+  // FIX 195 (AI-assisted): each bank is read on its own. One missing, short or unreadable file must
+  // not stop the other one from loading.
+  // An IO failure can be transient (same fsdev thread-safety story as the save path), so it is
+  // retried from a fresh FILE*.
+  bool have[2] = {false, false};
+  bool io_failed = false;
   constexpr int kMaxLoadAttempts = 3;
-  for (int attempt = 1; attempt <= kMaxLoadAttempts && !io_ok; attempt++) {
-    if (attempt > 1) {
-      mc_print("load attempt {} failed - retrying", attempt - 1);
-      std::this_thread::sleep_for(std::chrono::milliseconds(100));
+  for (int bank = 0; bank < 2; bank++) {
+    if (!file_is_present(req.file_idx, bank)) {
+      continue;  // never written, or cut short by a crash
     }
-    // Covers the freads and the mid-function fs::exists (aux-bank check).
-    SWITCH_FS_LOCK();
-    mc_print("opening save file {}",
-             mc_get_filename_no_dir(g_game_version, req.file_idx * 2 + 4));
-    auto fd = file_util::open_file(bank_path(0).string().c_str(), "rb");
-    if (!fd) {
-      continue;
-    }
-    mc_print("reading save file ({} bytes)...", (int)read_size);
-    bool bank0_ok = mc_read_all(fd, staging.data(), read_size);
-    fclose(fd);
-    if (!bank0_ok) {
-      continue;
-    }
-    // added : check if aux bank exists
-    if (fs::exists(bank_path(1))) {
-      mc_print("reading next save bank {}",
-               mc_get_filename_no_dir(g_game_version, req.file_idx * 2 + 5));
-      auto fd2 = file_util::open_file(bank_path(1).string().c_str(), "rb");
-      if (!fd2) {
+    for (int attempt = 1; attempt <= kMaxLoadAttempts && !have[bank]; attempt++) {
+      if (attempt > 1) {
+        mc_print("load attempt {} failed - retrying", attempt - 1);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+      }
+      SWITCH_FS_LOCK();
+      const int ndx = req.file_idx * 2 + 4 + bank;
+      mc_print("reading save file {} ({} bytes)...", mc_get_filename_no_dir(g_game_version, ndx),
+               (int)read_size);
+      auto fd =
+          file_util::open_file(mc_get_filename(g_game_version, ndx).string().c_str(), "rb");
+      if (!fd) {
         continue;
       }
-      have_second = mc_read_all(fd2, staging.data() + read_size, read_size);
-      fclose(fd2);
-      if (!have_second) {
-        continue;
-      }
+      have[bank] = mc_read_all(fd, staging.data() + bank * read_size, read_size);
+      fclose(fd);
     }
-    io_ok = true;
+    if (!have[bank]) {
+      io_failed = true;
+      memset(staging.data() + bank * read_size, 0, read_size);
+    }
   }
 
-  if (!io_ok) {
+  if (!have[0] && !have[1]) {
     res.status = McStatusCode::INTERNAL_ERROR;
     return res;
   }
 
   // let's verify the data.
   const McHeader* headers[2];
-  const McHeader* footers[2];
   bool ok[2];
-
-  headers[0] = (const McHeader*)(staging.data());
-  footers[0] = (const McHeader*)(staging.data() + sizeof(McHeader) + BANK_SIZE[g_game_version]);
-  headers[1] = (const McHeader*)(staging.data() + read_size);
-  footers[1] = (const McHeader*)(staging.data() + read_size + sizeof(McHeader) +
-                                 BANK_SIZE[g_game_version]);
-  ok[0] = true;
-  ok[1] = have_second;
-
   for (int idx = 0; idx < 2; idx++) {
-    u32 expected_save_count = headers[idx]->save_count;
-    if (headers[idx]->save_count2 == expected_save_count &&
-        footers[idx]->save_count == expected_save_count &&
-        footers[idx]->save_count2 == expected_save_count) {
-      // save count is okay!
-      if (headers[idx]->magic == MEM_CARD_MAGIC && footers[idx]->magic == MEM_CARD_MAGIC) {
-        // magic numbers okay!
-        if (headers[idx]->checksum == footers[idx]->checksum) {
-          // checksum
-          auto expected_checksum = headers[idx]->checksum;
-          if (mc_checksum_bytes((const u8*)(headers[idx] + 1), BANK_SIZE[g_game_version]) !=
-              expected_checksum) {
-            mc_print("failed checksum");
-            ok[idx] = false;
-          }
-        } else {
-          mc_print("corrupted checksum");
-          ok[idx] = false;
-        }
-      } else {
-        mc_print("bad magic");
-        ok[idx] = false;
-      }
-    } else {
-      mc_print("bad save count");
-      ok[idx] = false;
-    }
+    headers[idx] = (const McHeader*)(staging.data() + idx * read_size);
+    ok[idx] = have[idx] && mc_bank_is_intact(staging.data() + idx * read_size);
   }
 
   mc_print("checking loaded banks");
@@ -747,7 +726,9 @@ static McAsyncResult mc_worker_load(const McLoadRequest& req) {
   //
   if (!ok[0] && !ok[1]) {
     // no good data.
-    if (headers[0]->save_count == 0 && headers[0]->checksum == 0 &&
+    if (io_failed) {
+      res.status = McStatusCode::INTERNAL_ERROR;
+    } else if (headers[0]->save_count == 0 && headers[0]->checksum == 0 &&
         headers[0]->magic == 0 && headers[0]->save_count2 == 0 &&
         headers[1]->save_count == 0 && headers[1]->checksum == 0 &&
         headers[1]->magic == 0 && headers[1]->save_count2 == 0) {
@@ -1067,6 +1048,8 @@ static void mc_apply_async_result(const McAsyncResult& res, bool was_save) {
   op.result = res.status;
   if (res.status == McStatusCode::OK) {
     if (was_save) {
+      // FIX 195: FAT times have 2 s steps, so a quick second save could look unchanged.
+      g_mc_header_cache[op.param2 * 2 + res.bank].valid = false;
       mc_files[op.param2].present = 1;
       mc_files[op.param2].most_recent_save_count = res.save_count;
       mc_files[op.param2].last_saved_bank = res.bank;
@@ -1094,10 +1077,10 @@ static void mc_apply_async_result(const McAsyncResult& res, bool was_save) {
 static void mc_dispatch_save_async() {
   u32 save_count = 0;
   u32 bank = 0;
-  // cd_reprobe_save // - mc_files is kept fresh by the per-frame MC_get_status
-  // polling, so no card scan is needed here (the old synchronous save called
-  // pc_update_card(), which would be another FS-locked walk on this thread).
-  if (!file_is_present(op.param2)) {
+  // cd_reprobe_save // - FIX 195: look at both files of this slot (cheap: the contents are cached),
+  // so a file damaged by a crash is the one that gets overwritten, never the good one.
+  mc_refresh_slot(op.param2);
+  if (!mc_files[op.param2].present) {
     mc_print("reprobe save: first time!");
     // first time saving!
     save_count = 0;  // save count 0
@@ -1115,17 +1098,17 @@ static void mc_dispatch_save_async() {
   // FIX 35a (AI-assisted): skip redundant saves. Jak 2 auto-saves on every
   // tutorial hint with near-identical payloads; if the card already holds
   // these exact bytes (checksum of the last payload that made it to disk
-  // matches), report success without touching the SD card at all. The
-  // mc_files bookkeeping below still flips banks / bumps the save count
-  // exactly like a real save, so GOAL sees a normal, successful transaction.
+  // matches), report success without writing. FIX 195: the bank and save
+  // count stay those of the file that holds the data (flipping them here made
+  // the next save overwrite the newest file).
   const u32 payload_checksum = mc_checksum_bytes(op.data_ptr.c(), BANK_SIZE[g_game_version]);
-  if (g_mc_saved_checksum_valid[op.param2] &&
+  if (mc_files[op.param2].present && g_mc_saved_checksum_valid[op.param2] &&
       g_mc_saved_checksum[op.param2] == payload_checksum) {
     mc_print("save skipped (unchanged)");
     McAsyncResult res;
     res.status = McStatusCode::OK;
-    res.save_count = save_count;
-    res.bank = bank;
+    res.save_count = mc_files[op.param2].most_recent_save_count;
+    res.bank = mc_files[op.param2].last_saved_bank;
     res.preview.assign(op.data_ptr2.c(), op.data_ptr2.c() + 64);
     mc_apply_async_result(res, true);
     return;
@@ -1260,7 +1243,7 @@ void MC_run() {
     mc_dispatch_save_async();
   } else if (op.operation == MemoryCardOperationKind::LOAD) {
     // load game save - one-shot synchronous (FIX 35).
-    if (!file_is_present(op.param2)) {
+    if (!file_is_present(op.param2) && !file_is_present(op.param2, 1)) {
       // tried to load, but there's no save data in the file.
       op.operation = MemoryCardOperationKind::NO_OP;
       op.result = McStatusCode::NO_MEMORY;

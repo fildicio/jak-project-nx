@@ -347,10 +347,17 @@
   :exit
     (behavior ()
       ((-> (method-of-type logo startup) exit))
+      ;; FIX 194: let the time-of-day process make the sun again for the title screen.
+      (if *time-of-day-proc* (set! (-> *time-of-day-proc* 0 sun-count) 0))
       (set-blackout-frames (seconds 0.035)))
   :trans
     (behavior ()
       ((-> (method-of-type logo startup) trans))
+      ;; FIX 194 (AI-assisted): the logo scene plays on black, but its light comes from village1 at noon, so
+      ;; the village's sun particles can show behind Daxter. Remove them; a count of 1 keeps new ones away.
+      (when *time-of-day-proc*
+        (kill-and-free-particles (-> *time-of-day-proc* 0 sun))
+        (set! (-> *time-of-day-proc* 0 sun-count) 1))
       ;; og:preserve-this
       (if (and (or *debug-segment* PC_PORT)
                (cpad-pressed? 0 start circle x)

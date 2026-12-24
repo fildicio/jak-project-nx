@@ -364,13 +364,13 @@ uint32_t upload_rgba8_mipped(uint32_t w, uint32_t h, const void* src) {
   }
 
   constexpr uint64_t kStaging = 512 * 1024 * 4;
-  uint8_t* st = dkdev::staging_cpu();
   bool ok = true;
   uint32_t i = 0;
   while (i < levels && ok) {
     DkCmdBuf cmd = dkdev::cmd_handle();
     dkCmdBufClear(cmd);
     dkCmdBufAddMemory(cmd, dkdev::data_mem(), dkdev::upload_cmd_off(), dkdev::upload_cmd_size());
+    uint8_t* st = dkdev::staging_cpu();  // FIX 186: moves with every submit
     uint64_t cur = 0;
     while (i < levels) {
       const uint64_t bytes = (uint64_t)lvl_w[i] * lvl_h[i] * 4;
@@ -614,13 +614,13 @@ uint32_t upload_bcn_mipped(dktex::Fmt fmt, uint32_t w, uint32_t h, const uint8_t
          &desc, sizeof(desc));
 
   constexpr uint64_t kStaging = 512 * 1024 * 4;
-  uint8_t* st = dkdev::staging_cpu();
   bool ok = true;
   uint32_t i = 0;
   while (i < levels && ok) {
     DkCmdBuf cmd = dkdev::cmd_handle();
     dkCmdBufClear(cmd);
     dkCmdBufAddMemory(cmd, dkdev::data_mem(), dkdev::upload_cmd_off(), dkdev::upload_cmd_size());
+    uint8_t* st = dkdev::staging_cpu();  // FIX 186: moves with every submit
     uint64_t cur = 0;
     while (i < levels) {
       const uint64_t bytes = lvl_bytes[i];
@@ -785,8 +785,8 @@ uint32_t create_render_target_mipped(uint32_t w, uint32_t h, uint32_t levels, bo
   // "texgen 0.0", rendering purple garbage over the sea at game start.
   // Uses a private DkCmdBuf: create_render_target can run mid-frame-record from
   // dk_eye_record::ensure_targets, and dkCmdBufClear on the shared cmd_handle would
-  // clobber the in-progress frame list. The shared upload-cmd region is always free
-  // here (every submit_upload_cmds call fence-waits before returning).
+  // clobber the in-progress frame list. The current upload-cmd slot is
+  // always free (dk_upload_ring.h).
   {
     static DkCmdBuf s_rtClear = nullptr;
     if (s_rtClear == nullptr) {

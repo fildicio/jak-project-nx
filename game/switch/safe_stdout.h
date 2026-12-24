@@ -89,8 +89,6 @@
  * flush, exactly like run_log.
  */
 namespace {
-constexpr int kStdoutPendingBytes = 64 * 1024;  // matches run_log's FIX 40 sizing
-
 // memmem is a GNU extension and its newlib availability is not worth betting a build on;
 // chunks are line-sized, so a direct scan is effectively free.
 bool stdout_contains(const char* hay, size_t n, const char* needle) {
@@ -120,101 +118,47 @@ bool stdout_chunk_is_forensic(const char* buf, size_t n) {
 }
 }  // namespace
 
+inline SwitchLogBuffer& switch_stdout_buffer() {
+  static SwitchLogBuffer s_buffer("stdout");
+  return s_buffer;
+}
+inline int g_switch_stdout_fd = -1;
+
+/*!
+ * FIX 184: called by the background writer every 2 s, and directly for a forensic line. FIX 7l LOCK
+ * ORDER: filesystem lock first, then the log mutex inside take().
+ */
+inline void switch_stdout_flush(int lock_ms) {
+  if (!switch_fs_mutex().try_lock_for(std::chrono::milliseconds(lock_ms))) {
+    return;  // the card is busy: the text stays buffered for the next flush
+  }
+  int left = 0;
+  const char* p = switch_stdout_buffer().take(&left);
+  // FIX 7t rule (2) still governs: a write that fails or comes up short is swallowed,
+  // never surfaced -- the undelivered tail is dropped, not retried, not fatal.
+  while (left > 0) {
+    const ssize_t w = write(g_switch_stdout_fd, p, (size_t)left);
+    if (w <= 0) {
+      break;
+    }
+    p += w;
+    left -= (int)w;
+  }
+  switch_fs_mutex().unlock();
+}
+
 /*!
  * funopen() write callback. Signature is fixed by newlib (devkitA64 takes a size_t count).
  * Returns @p n unconditionally: see (2) above.
  */
-inline int switch_safe_stdout_write(void* cookie, const char* buf, size_t n) {
-  if (n == 0) {
-    return 0;
-  }
-  const int fd = (int)(intptr_t)cookie;
-  if (fd < 0) {
+inline int switch_safe_stdout_write(void* /*cookie*/, const char* buf, size_t n) {
+  if (n == 0 || g_switch_stdout_fd < 0) {
     return (int)n;
   }
-
-  static std::mutex s_mtx;
-  static const std::chrono::steady_clock::time_point s_t0 =
-      std::chrono::steady_clock::now();
-  static char s_pending[kStdoutPendingBytes];
-  static int s_pending_len = 0;
-  static long long s_last_flush_ms = 0;
-  static int s_dropped = 0;  // lines lost to a full buffer, reported on the next flush
-  static long long s_retry_after_ms = 0;  // failed-flush backoff: card busy, don't retry yet
-
-  const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                           std::chrono::steady_clock::now() - s_t0)
-                           .count();
-  const bool forensic = stdout_chunk_is_forensic(buf, n);
-
-  bool flush_due = false;
-  {
-    // FIX 41 discipline (from run_log): the append takes nothing but the log mutex and
-    // never waits for anything while holding it, so it cannot participate in a lock
-    // cycle. The filesystem lock is only ever asked for AFTER this scope ends.
-    std::lock_guard<std::mutex> lk(s_mtx);
-    if (s_pending_len + (int)n <= kStdoutPendingBytes) {
-      memcpy(s_pending + s_pending_len, buf, n);
-      s_pending_len += (int)n;
-    } else {
-      s_dropped++;
-    }
-    // The backoff matters more here than in run_log: FIX 41 measured that the FS lock is
-    // held almost continuously while an area streams, and the loader prints several lines
-    // PER FRAME then. Without it, every line after a failed flush would pay the full
-    // 2 ms try_lock_for timeout -- several ms per frame, the very stall this fix removes.
-    // With it, a busy card costs at most one 2 ms attempt per 250 ms of wall time.
-    flush_due = (forensic || s_pending_len > kStdoutPendingBytes - 4096 ||
-                 (ms - s_last_flush_ms) >= 2000) &&
-                (forensic || ms >= s_retry_after_ms);
+  switch_stdout_buffer().append(buf, (int)n);
+  if (stdout_chunk_is_forensic(buf, n)) {
+    switch_stdout_flush(500);
   }
-  if (!flush_due) {
-    return (int)n;
-  }
-
-  // FIX 7l LOCK ORDER (same rule as run_log): filesystem lock first, then the log mutex.
-  // SWITCH_FS_LOCK() is recursive, so a caller that already owns it simply re-enters --
-  // and try_lock_for() on a recursive mutex owned by this thread succeeds immediately.
-  const bool got_fs =
-      switch_fs_mutex().try_lock_for(std::chrono::milliseconds(forensic ? 500 : 2));
-  if (!got_fs) {
-    // The card is busy (usually: the ISO thread is streaming a level). Keep buffering and
-    // back off (250 ms) so the per-line 2 ms attempt cannot become a per-frame tax while
-    // the lock is held almost continuously. Forensic lines bypass the backoff above; the
-    // gk_fatal path also has its own synchronous report file as backstop.
-    std::lock_guard<std::mutex> lk(s_mtx);
-    s_retry_after_ms = ms + 250;
-    return (int)n;
-  }
-  {
-    std::lock_guard<std::mutex> lk(s_mtx);
-    s_last_flush_ms = ms;
-    s_retry_after_ms = 0;
-    if (s_dropped > 0) {
-      char note[96];
-      int nn = snprintf(note, sizeof(note), "[stdout] %d lines dropped (buffer full)\n",
-                        s_dropped);
-      if (nn > 0 && s_pending_len + nn <= kStdoutPendingBytes) {
-        memcpy(s_pending + s_pending_len, note, nn);
-        s_pending_len += nn;
-      }
-      s_dropped = 0;
-    }
-    // FIX 7t rule (2) still governs: a write that fails or comes up short is swallowed,
-    // never surfaced -- the undelivered tail is dropped, not retried, not fatal.
-    const char* p = s_pending;
-    int left = s_pending_len;
-    while (left > 0) {
-      ssize_t w = write(fd, p, (size_t)left);
-      if (w <= 0) {
-        break;
-      }
-      p += w;
-      left -= (int)w;
-    }
-    s_pending_len = 0;
-  }
-  switch_fs_mutex().unlock();
   return (int)n;
 }
 
@@ -239,6 +183,9 @@ inline void switch_install_safe_stdout() {
     close(fd);
     return;
   }
+  g_switch_stdout_fd = fd;
+  switch_log_writer_register(1, switch_stdout_flush,
+                             [] { return switch_stdout_buffer().pending(); });
   // Line buffered: the callback receives whole lines, which is what the FIX 67 forensic
   // keyword scan expects (and keeps the pending buffer aligned to real log lines).
   setvbuf(f, nullptr, _IOLBF, 0);

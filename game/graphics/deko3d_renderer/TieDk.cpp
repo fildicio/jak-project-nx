@@ -7,7 +7,11 @@
 #include <algorithm>
 #include <cstdio>
 #include <array>
+#include <cmath>
 #include <cstring>
+#if defined(__SWITCH__)
+#include <unistd.h>
+#endif
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -17,6 +21,7 @@
 #include "common/versions/versions.h"  // §7.2 phase 1: set_game pick
 
 #include "game/graphics/deko3d_renderer/dk_buffer_pool.h"
+#include "game/graphics/deko3d_renderer/dk_index_ring.h"
 #include "game/graphics/deko3d_renderer/dk_proto_vis.h"
 #include "game/graphics/deko3d_renderer/dk_texture_gpu.h"
 #include "game/graphics/deko3d_renderer/dkgl/dkgl_frame.h"
@@ -47,7 +52,6 @@ namespace {
 
 constexpr uint32_t kMaxDraws = 1000;  // shares the frame cmd slice with tfrag + shrub
 constexpr int kTodColors = 8192;      // Tie3 TIME_OF_DAY_COLOR_COUNT (same as tfrag)
-constexpr int kIdxSlots = 3;          // index ring slots, same reason as TFragmentDk.cpp
 
 constexpr uint32_t kMaxWindCams = 400;  // T76: 256 B vertex UBO each, 256 KB ring per frame
 
@@ -134,14 +138,18 @@ bool walk_bucket(const void* data, uint32_t slot, uint32_t next, Captured* out) 
   return true;
 }
 
-// ---- index ring (copy of TFragmentDk.cpp's, own slots) ----
-struct IdxSlot {
-  dkpool::PoolBuffer pb;
-  uint32_t used = 0;
-  uint32_t want = 0;
-};
-IdxSlot s_idx[kIdxSlots];
+dkidx::IndexRing s_ring(1u << 20);  // FIX 193
 uint32_t s_build = 0;
+
+// FIX 193: jak1 far scenery with the PS2's far model. sdmc:/gk_notielod.txt = full detail everywhere.
+bool tie_far_enabled() {
+#if defined(__SWITCH__)
+  static const bool s_on = access("sdmc:/gk_notielod.txt", F_OK) != 0;
+  return s_on;
+#else
+  return true;
+#endif
+}
 
 // FIX 158: a tie tree whose GPU vertex buffer never uploaded (the loader's pool acquire
 // failed when the level staged; LoaderStages stores id 0 and never retries) is skipped
@@ -156,23 +164,6 @@ void log_missing_vb(const char* level, int geo, size_t t) {
                     " -- never uploaded (pool full at load, FIX 158 log)",
                     level, geo, (unsigned)t);
   }
-}
-
-IdxSlot* ring_begin() {
-  IdxSlot* s = &s_idx[s_build % kIdxSlots];
-  s->used = 0;
-  dkpool::BufferPool* pool = dkdev::buffer_pool();
-  const uint32_t need = std::max<uint32_t>(1u << 20, s->want + s->want / 2);
-  if (pool && (!s->pb.ok() || s->pb.capacity < s->want)) {
-    if (s->pb.ok()) {
-      pool->release(s->pb.id);
-    }
-    s->pb = pool->acquire(need);
-    switch_run_logf("[dk] tie index ring slot %u: %u KB %s", s_build % kIdxSlots, need >> 10,
-                    s->pb.ok() ? "ok" : "FAILED");
-  }
-  s->want = 0;
-  return s;
 }
 
 // ---- time-of-day palettes (copy of TFragmentDk.cpp's, keyed by TieTree) ----
@@ -390,7 +381,9 @@ void build_frame(Loader* loader) {
     return;
   }
   s_build++;
-  IdxSlot* ring = ring_begin();
+  dkpool::BufferPool* pool = dkdev::buffer_pool();
+  s_ring.begin(pool);
+  static std::vector<u8> vis_near, vis_far;
   static std::vector<u8> vis;
   static std::vector<std::pair<int, int>> groups;
   static std::vector<u32> idx;
@@ -539,6 +532,38 @@ void build_frame(Loader* loader) {
       }
       cull_check_all_slow(cam.planes, tree.bvh.vis_nodes,
                           s_jak2_style ? dktf::occlusion_string(b) : nullptr, vis.data());
+      // FIX 193 (AI-assisted, Switch perf): jak1 draws far nodes with the PS2's far model. From Rock
+      // Village the whole Precursor Basin was drawn in full detail (700k+ triangles, 6 ms GPU).
+      const auto& far_trees = ld->level->tie_trees[tfrag3::TIE_GEOS - 1];
+      const auto& far_bufs = ld->tie_data[tfrag3::TIE_GEOS - 1];
+      const dkpool::PoolBuffer* far_vb = nullptr;
+      if (!s_jak2_style && geom == 0 && tie_far_enabled() && t < ld->dk_prep.tie_far.size() &&
+          ld->dk_prep.tie_far[t].dist.size() == tree.bvh.vis_nodes.size() &&
+          t < far_trees.size() && t < far_bufs.size()) {
+        far_vb = dk_loader_buffer_find(far_bufs[t].vertex_buffer);
+      }
+      bool any_near = true, any_far = false;
+      if (far_vb != nullptr) {
+        const dkprep::TieFar& tf = ld->dk_prep.tie_far[t];
+        const size_t nodes = tree.bvh.vis_nodes.size();
+        vis_near.assign(nodes, 0);
+        vis_far.assign(nodes, 0);
+        any_near = false;
+        for (size_t i = 0; i < nodes; i++) {
+          const auto& bs = tree.bvh.vis_nodes[i].bsphere;
+          const float dx = bs.x() - cp.trans.x(), dy = bs.y() - cp.trans.y(),
+                      dz = bs.z() - cp.trans.z();
+          const float dist = std::sqrt(dx * dx + dy * dy + dz * dz) - bs.w();  // nearest point
+          // 5% hysteresis: standing right at the distance must not flicker between the two
+          tf.is_far[i] = dist > tf.dist[i] * (tf.is_far[i] ? 1.f : 1.05f);
+          if (vis[i]) {
+            (tf.is_far[i] ? vis_far : vis_near)[i] = 1;
+            (tf.is_far[i] ? any_far : any_near) = true;
+          }
+        }
+      }
+      auto add_tree = [&](const tfrag3::TieTree& tree, const dkpool::PoolBuffer* vb,
+                          const std::vector<u8>& tree_vis, bool with_wind) {
       groups.resize(tree.static_draws.size());
       if (idx.size() < tree.unpacked.indices.size()) {  // T86: grow only (no per-tree zero-fill)
         idx.resize(tree.unpacked.indices.size());
@@ -550,21 +575,20 @@ void build_frame(Loader* loader) {
         const auto& pv = dkprotovis::update(&s_pv[&tree], ld->load_id, tree.proto_names,
                                             s_cap[b].proto_mask);
         n = make_index_list_from_vis_and_proto_string(groups.data(), idx.data(),
-                                                      tree.static_draws, vis, pv,
+                                                      tree.static_draws, tree_vis, pv,
                                                       tree.unpacked.indices.data(), &tris);
       } else {
-        n = make_index_list_from_vis_string(groups.data(), idx.data(), tree.static_draws, vis,
+        n = make_index_list_from_vis_string(groups.data(), idx.data(), tree.static_draws, tree_vis,
                                             tree.unpacked.indices.data(), &tris);
       }
       const uint32_t bytes = n * 4;
-      ring->want += bytes;
-      if (!ring->pb.ok() || ring->used + bytes > ring->pb.capacity) {
+      uint64_t idx_gpu = 0;
+      uint8_t* idx_cpu = s_ring.reserve(pool, bytes, &idx_gpu);
+      if (idx_cpu == nullptr) {
         s_frame.dropped += (uint32_t)tree.static_draws.size();
-        continue;  // ring_begin grows the slot next time this slot comes round
+        return;  // GPU memory pool full
       }
-      const uint32_t base = ring->used;
-      memcpy(ring->pb.cpu + base, idx.data(), bytes);
-      ring->used += (bytes + 255) & ~255u;
+      memcpy(idx_cpu, idx.data(), bytes);
       s_frame.tris += tris;
 
       // GL Tie3WithEnvmapJak1 order: NORMAL, wind, NORMAL_ENVMAP (ETIE_BASE shader: GL
@@ -589,7 +613,7 @@ void build_frame(Loader* loader) {
         dktf::DrawCmd c;
         c.vert_gpu = vb->gpu;
         c.vert_bytes = vb->capacity;
-        c.idx_gpu = ring->pb.gpu + base + (uint64_t)groups[i].first * 4;
+        c.idx_gpu = idx_gpu + (uint64_t)groups[i].first * 4;
         c.idx_count = (uint32_t)groups[i].second;
         if (draw.tree_tex_id >= 0 && (size_t)draw.tree_tex_id < ld->textures.size()) {
           c.tex_id = ld->textures[draw.tree_tex_id];
@@ -615,7 +639,9 @@ void build_frame(Loader* loader) {
       }
       };
       add_category(tfrag3::TieCategory::NORMAL, -1);
-      add_wind(b, ld, geom, t, tree, vb, tod, cam_idx);
+      if (with_wind) {
+        add_wind(b, ld, geom, t, tree, vb, tod, cam_idx);
+      }
       add_category(tfrag3::TieCategory::NORMAL_ENVMAP, -1, etie_idx);
       add_category(tfrag3::TieCategory::NORMAL_ENVMAP_SECOND_DRAW, etie_idx);
       if (s_jak3) {
@@ -631,9 +657,15 @@ void build_frame(Loader* loader) {
         add_category(tfrag3::TieCategory::WATER_ENVMAP, -1, etie_idx, 5);     // ETIE_L{n}_WATER
         add_category(tfrag3::TieCategory::WATER_ENVMAP_SECOND_DRAW, etie_idx, -1, 5);
       }
+      };
+      if (any_near || !tree.instanced_wind_draws.empty()) {
+        add_tree(tree, vb, any_far ? vis_near : vis, true);
+      }
+      if (any_far) {
+        add_tree(far_trees[t], far_vb, vis_far, false);  // same palette: checked by the loader
+      }
     }
   }
-  ring->want = std::max(ring->want, ring->used);
   tod_evict_unused();
 }
 

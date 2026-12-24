@@ -54,6 +54,7 @@ void write_text_file(const std::string& file_name, const std::string& text);
 void write_text_file(const fs::path& file_name, const std::string& text);
 std::vector<uint8_t> read_binary_file(const std::string& filename);
 std::vector<uint8_t> read_binary_file(const fs::path& filename);
+std::vector<uint8_t> read_binary_file_sliced(const fs::path& path);
 std::string read_text_file(const std::string& path);
 std::string read_text_file(const fs::path& path);
 bool is_printable_char(char c);

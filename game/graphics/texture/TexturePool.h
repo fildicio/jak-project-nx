@@ -388,6 +388,7 @@ class TexturePool {
   void note_draw_id(u64 gpu_id);
   bool unload_texture_if_idle(PcTextureId tex_id, u64 gpu_id);
   size_t retry_deferred_unloads(std::vector<u64>& out_released);
+  bool is_unload_deferred(u64 gpu_id) const;  // FIX 197: the pool still needs this id
 
   /*!
    * Look up an OpenGL texture by vram address. Return std::nullopt if the game hasn't loaded
@@ -446,6 +447,7 @@ class TexturePool {
 
  private:
   void refresh_links(GpuTexture& texture);
+  void remove_gpu_copies(GpuTexture& texture, u64 gpu_id);
   GpuTexture* get_gpu_texture_for_slot(PcTextureId id, u32 slot);
 
   char m_regex_input[256] = "";

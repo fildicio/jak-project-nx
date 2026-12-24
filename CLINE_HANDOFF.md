@@ -3940,3 +3940,161 @@ check-switch jak3 PASS. Both files are needed.
   whole switch/ folder).
 - Desktop zips verified: archive test, NRO + GAME.CGO md5, one game per zip, no junk. If `zip` writes `1.zip` into the
   staging folder instead of the target (happened here, cause not looked into), move it.
+
+---
+
+## 2026-12-22 — FIX 180 removed, FIX 183 (desert ground loading), FIX 184 (log writes off the render thread) (AI-assisted)
+
+**Status: on the SD card since 2026-12-22 (jak1 `a48a7448`, jak2 `59e8a257`, jak3 `6248bea5`; backups `*.nro.bak<old md5>-pre185`), NOT committed, NOT HW-tested.**
+- GPU, jak3: the half-res sky is ALREADY on (FIX 148; last log: 28334 half-res frames, 2326 menu frames full-res, 0 fails). The SKY bucket avg 1.5 ms (max 2.1) is the cost AFTER it, blits included. Do not propose it again.
+
+- **FIX 180 removed** (user: plants popping "too annoying"). ShrubDk.cpp + its tests are back to e4368218c, `dk_shrub_thin.h`
+  is gone. Expect the shrub GPU cost of the heaviest desert views to come back.
+- **FIX 183, `loader_chunks.h` + `LoaderStages.cpp`:** the hfrag (jak3 desert ground) and collide stages sent ONE chunk
+  per frame whatever the budget. desert.fr3 ground = 5100 KB indices at 32 KB/frame + 16320 KB vertices at 128 KB/frame
+  = ~290 frames, so the 5 s background prefetch could never finish. Now 256 KB chunks until the budget is used: at most
+  45 frames at the smallest tier if the copies fit in 2 ms (test LoaderChunks). Merc stage left alone (small).
+  The per-texture fence wait was fixed afterwards: FIX 186.
+- **FIX 184, `log_buffer.h` / `log_writer.h` / `run_log.h` / `safe_stdout.h`:** the thread that logged next wrote the
+  buffer to the SD card (write + fsync) every 2 s, nearly always the render thread. Fits the steady 5-8 "cpu" slow
+  frames per 10 s in the last jak3 log (timing match, not traced). Now one background thread writes both logs; crash
+  lines are still written at once by the thread that logs them.
+- **Card state 2026-12-23 12:51:** FIX 183-189 builds copied for jak1/2/3 (md5s below, verified), backups `*.nro.bak<md5>-pre189`; launchers in
+  `NSP/jakN-4cores.nsp`, not installed yet. No `atmosphere/contents` settings files were copied. Not HW-tested, not committed.
+- **FIX 188 update:** the loader is now locked to core 3 (mask 0x8, was "prefer 3, allow all"), and every level load logs proof from the
+  kernel counters: `[cores] loader worked on <level>: now on core 3, N% of its M ms CPU there`. Builds: jak3 49851bde45a77f69fd5c25de1ca1d823,
+  jak2 39ac35b05991a38cde8a32b426b01d19, jak1 1ffb5cac6d4d0055d752cfbf04f0aa7d (these replace all earlier FIX 186-189 md5s).
+- **Launcher NSPs with cores 0-3 (jak1/2/3, NOT HW-tested, not on the card):** `scripts/switch/make_forwarder_nsp.sh` -> `nsp/jakN-4cores.nsp`
+  (not in git). Launcher = nx-hbloader 82b9512 + JAK changes in `scripts/switch/forwarder`; it starts the .nro on the card, so game updates need no
+  new NSP. Same program ids as the installed icons (jak1 is 0589C456EB869000), so horizon-oc profiles keep working. Alternative to the
+  `core3/` settings files: use one or the other. Keys: only the path to the user's prod.keys is passed on.
+- **FIX 189, jak1 Blue Sage's village / Precursor Basin lag (jak1 only, NOT HW-tested, not on the card):** evidence is the 2026-11-19 log
+  (`hw-logs/20261119-1034`), no newer log has the scene. (1) Both load-ahead slots stayed on beach + jungle in village2, so rolling
+  streamed live (2.85 s, `slow setup` 8-12 ms per frame), twice. Now a slot is freed when its level is no longer next to the player
+  (static table + learned routes), village2's list starts with rolling, and far levels are evicted before near ones
+  (`loader/level_neighbors.h`, test LevelNeighbors). (2) FIX 95's spare-time limit read -1.0 ms on all 716 lines: only the GL renderer
+  published it. dk_renderer.cpp now does, for jak1 only (jak3 desert speed untouched), floor 2 ms. Log: `[pf] FIX 189`, `FIX 95 free`.
+  Not explained: one 10 s window near the end of that log with 136 slow "cpu" frames. NRO md5 5115d1ee1440f1f819c01be30beea42c.
+- **FIX 188, thread priorities + 4th core support (all games, NOT HW-tested, not on the card):** Jak 3 game logic spikes. Facts
+  from the last jak3 log: in the `level-update` spikes the EE thread was mostly OFF the CPU (worst frame gap tracks the spike, e.g. 65 ms
+  spike / 81 ms gap), every std::thread runs at priority 0x3B (libnx default), loader and EE float on the same cores 0-2. So the
+  EE queued behind the loader, or behind a lock the loader held (no priority inheritance between equals). Likely, not traced.
+  `game/switch/thread_plan.h`: audio 0x38, IOP 0x39, EE 0x3A, rest unchanged (test ThreadPlan). A/B: `gk_noprio.txt` in the game folder.
+  NOT explained by this: `citizen` spikes (up to 28 ms, windows with 12-16 ms EE CPU per frame) = real CPU work in crowds.
+  Also ruled out: texture pool lock (EE only queues ops), rpc sync loops (they burn CPU), console prints from GOAL (none in gk_stdout).
+- **4th core:** the installed title's NPDM decides (Ounce2NX `config/game.npdm.json`, NetherSX2_nx `launcher/fwd/hbl.json`:
+  highest_cpu_id 3). Our forwarder only has 0-2. Fix without reinstalling: `atmosphere/contents/<program id>/exefs/main.npdm`,
+  made by `scripts/switch/make_core3_npdm.py` (output in `core3/`, not in git). Undo = delete that folder. When bit 3 is granted, only
+  the loader prefers core 3; everything else is kept on 0-2. Log: `[cores] FIX 188 ... core 3 allowed`.
+- **FIX 186, texture uploads no longer waited for one by one (all games, NOT HW-tested, not on the card):** 8 upload slots
+  (`dk_upload_ring.h`, +14 MB of data pool); `submit_upload_cmds` returns at once, `present_frame` waits once
+  (`wait_uploads`) before submitting. `staging_cpu/gpu()` and `upload_cmd_off()` change after every submit: never cache them.
+  A/B: `gk_dksyncupload.txt` in the game's folder = old waits. Log: `[dk] uploads N | cpu waits N, X ms total, max X ms`.
+- **FIX 187, ShrubDk endless loop:** a plant draw with no strips or bad indices never advanced `built_draws` (freeze + memory
+  growth). No shipped level has such a draw (all three games' fr3 scanned), so nobody has hit it.
+- **Test fix:** `ShrubReplay.BuildMatchesLevelData` assumed 4 builds were enough; the build is time-budgeted (FIX 164), so it failed
+  on a busy Mac. It now builds until stable. Do not start several goalc-test at the very same moment: `create_directory` race at startup.
+- **Checked, not bugs:** `[sprtex] MISS` lines = sprite drawn just before its texture finished loading.
+- Stopping `check-switch.sh` does NOT stop its docker container: `docker ps`, then stop that container before building again.
+- **FIX 185, Jak 2 Drill Platform open floor (user: "the floor should not be open"):** the hexagon holes are covered by
+  `drill-catwalk-meshfloor-01.mb` (drill-grate-01, TIE category TRANS). Its bucket has an empty DMA chain by design
+  (Tie3AnotherCategory draws from the master), and FIX 165 (44ad013d3, 2026-11-23) skips empty buckets, so jak2 lost ALL
+  TRANS/WATER tie draws, water shine included (`tie census` all d=0 since). `run_bucket` now runs them when the level has
+  such draws. jak3 unaffected (native TieDk draws them). HW check: `tie census` line shows t... d>0 at the platform.
+- The lift railing theory was wrong (it is hidden at rest by design); its `[lift]` probe was removed again.
+
+## 2026-12-23 — FIX 190: all three games quit at start (caused by FIX 184) (AI-assisted), on the SD card, emulator-tested, NOT HW-tested
+- **Cause:** FIX 184 used `std::thread(...).detach()`. libnx `pthread_detach` always returns ENOSYS, so detach() throws -> terminate ->
+  `_exit(1)` right after `[main] locale initialized`. The launcher NSPs were fine. Host tests cannot see this.
+- **Fix:** `game/switch/log_writer.h` keeps the thread and joins it in an atexit handler. `check-switch.sh` now fails on `.detach()`.
+- **Emulator (Ryujinx, `-r <isolated dir>`, game .nro + data in its sdcard/switch/jakN):** old jak3 reproduces the crash; the new jak1/2/3
+  reach the title/intro, about 60 fps, no FATAL. Core mask is 0x7 there, so it says nothing about the 4th core.
+- **Jak 3 intro sky flashes black in the emulator:** same in the pre185 build and with `gk_dkgl_fullsky.txt`, so not FIX 185-190 and not
+  the half-res sky. Cause unknown; probably emulator-only, check on the Switch.
+- **Card:** jak1 `3b1bac00`, jak2 `dfe46d8f`, jak3 `5571a40a`. Known-good backups: `*-pre185`. DO NOT restore `*-pre189` or
+  `*.broken-boot-1223` (both quit at start). `NSP/` still has the v1 launchers; v2 (with launcher_log.txt) is only in `nsp/` on the Mac.
+
+## 2026-12-23 (afternoon) — first Switch test of FIX 183-190 + FIX 191 (jak1 shrub culling) (AI-assisted)
+- **HW results:** all three games start; core mask 0xf, loader on core 3 in all three. Slow frames: jak1 7.8%, jak2 0.6%, jak3 0.6%.
+  (The "0.0% of its CPU there" part of the loader line is wrong, `now on core 3` is right.)
+- **jak1 drop (123-163 s, village2 + rolling both drawn):** GPU 16-18 ms (tie 7.3, shrub 5.0), build 6.7 ms. Not loading.
+- **FIX 191 `ShrubDk.cpp`:** jak1 drew every shrub of both levels every frame; it now culls by frustum like jak2/3 (off:
+  `sdmc:/gk_noshrubcull.txt`). Index ring stays sized for the whole tree. `tris=` in the shrub line = really drawn now.
+  Host test `ShrubReplay.Jak1CullNeverDropsAVisiblePlant`: 12 directions, no visible strip lost, 39% of indices drawn.
+- jak1 build `9ae6fd6c`, NOT HW-tested. Next if still slow there: tie (up to 774k tris with both levels).
+- FIX 191 jak1 build is on the card as `jak1/jak1.nro` (`9ae6fd6c`), backup `jak1.nro.bak3b1bac00-pre191`.
+- **Icons:** `gk-cover-jakN.jpg` (user's new box art) is now used by the NRO build and by make_forwarder_nsp.sh. The nros built so
+  far still carry gk-logo. `nsp/new-cover/` = the hardware-proven v1 launcher files with only the icon changed (unpacked and compared).
+  The Switch showed the old logo although the v1 NSPs already had box art (same id + version, probably cached): delete the
+  title, reinstall, restart. NSPs built from the current launcher source (launcher_log) have never run on hardware.
+- **Core 3:** loader mask 0x8 in all games = it can only run there. Used 1-4% of the time (loading only).
+
+## 2026-12-23 — FIX 192: jak3 desert loaded ahead in the Spargus garage (AI-assisted)
+- **Log (14:41 session):** garage from 53.5 s; prefetch waited 8 s (FIX 97 gate), then guessed `waspala`, which was dropped when the
+  door opened at 62.8 s. desert ready in 1.12 s, desertb in 1.09 s, both after the door. The loader's CPU part is only ~0.3-0.5 s each,
+  so core 3 alone cannot remove this wait: the levels were requested too late.
+- **Fix (`level_neighbors.h`, `Loader.{h,cpp}`), jak3 only, only while "wasdoors" is held without "desert":** targets = desert then
+  desertb, start after 1 s, budget `pf-gate` 4 ms / 1 MB / 3 dispatches while the frame EMA is < 20 ms, no big-texture deferral, foreign
+  prefetch slots given back, a half-finished gate load is adopted instead of dropped.
+- Not covered: sub-levels while driving (deserta/c/d ...: ~1-1.6 s each, still loaded when the game asks).
+- HW check: `[pf] start: background-caching desert` ~1-2 s after `wasdoors`, then desertb. NOT HW-tested. Build `0f9aba35`.
+
+## 2026-12-23 (evening) - FIX 193: jak1 flashing + lag at Rock Village, new launcher ids (AI-assisted)
+- **HW log (16:49-17:04 sessions):** jak1 still slow with village2 + rolling (GPU 16 ms: tie 6.3, tfrag 5.1, shrub 2.7; build 5.5 ms).
+  The jak3 on the card was still `5571a40a`, so FIX 192 had not been tested.
+- **Flashing:** the tfrag/tie/shrub index ring slots dropped every tree that did not fit and only grew the next time round (3 slots = 3 bad
+  frames, log 96.73-96.76 s `tie index ring slot N`). `dk_index_ring.h` (shared by the three) now grows inside the frame.
+- **Plants invisible for ~15 frames:** shrub chunks are now made by the loader thread (`dk_level_prep.h`, `LevelData::dk_prep`), all games.
+- **Lag:** jak1 tie nodes further than max(200 m, 200 x outline error) use geom 3 (PS2 far model; same palette and bvh, checked per tree).
+  village2 + rolling, all directions: 1007k -> 320k tris. Off: `sdmc:/gk_notielod.txt`. geom 1 = geom 0 in the fr3, geom 2 saves only ~7%.
+- Tests: `DkIndexRing.*`, `TieReplay.FarSceneryIsDrawnOnceAndCheaper`; 111 pass. Emulator: all three alive, 0 fatals, tie frame 1 dropped 112 -> 0.
+- **Card:** jak1 `fd28a479`, jak2 `8af72703`, jak3 `f2775809` (with FIX 192), backups `*-pre193`. NOT HW-tested.
+- **Launchers:** `nsp/new-id/` = proven v1 program, new cover, NEW title ids (the Switch reused the saved picture of the old ids). On the card.
+  The docked horizon-oc profiles for jak1/jak2 were moved to the new ids (backup config.ini.bak-pre-newid).
+
+## 2026-12-23 (night) - FIX 194: sun visible in the jak1 Naughty Dog logo scene + HW results of FIX 192/193 (AI-assisted)
+- **HW (18:31-18:36 sessions), user: "all bugs are fixed":** jak1 village2 + rolling: slow frames per 10 s 273 -> 1, GPU 16.0 -> 13.9 ms, 0 dropped.
+  jak3: desert + desertb `cached (budget pf-gate)` before leaving the garage. Entering the desert: one 10 s window with 108 slow (gpu 104).
+- **FIX 194 `title-obs.gc` (state ndi):** the sun particles of village1 (hour 12) showed on the black background. The scene now removes them
+  and lets time-of-day make them again on exit. Only TIT.DGO changes (`a6f3304c`), no nro/nsp change.
+- Reproduced in Ryujinx only with the card's pc-settings.gc (16:9); with the emulator's 4:3 settings it is hidden. ps2-parts? is not the cause.
+  Also there with nro `3b1bac00` (before FIX 191), so not caused by FIX 191-193.
+- Card: TIT.DGO replaced, backup `TIT.DGO.bak-pre194`. Emulator checked, NOT HW-tested. Desktop zips / release still have the old TIT.DGO.
+
+## 2026-12-24 - MIT licence for the port's own code + bug analysis (AI-assisted). NO source change, nothing fixed yet.
+- **Licence:** `LICENSE-MIT` + `LICENSING.md` (file lists), `CREDITS.md` points to them. `LICENSE` (OpenGOAL, ISC) unchanged. Lines by
+  Mourad Dardakh (Pokeko) in 37 files stay ISC until they agree. No SPDX headers added.
+- **Proven bugs (fix order):**
+  1. `kmemcard.cpp` `mc_worker_load` / `pc_update_card` / `mc_dispatch_save_async`: a save cut short by a crash or power loss.
+     Second file cut -> load fails (INTERNAL_ERROR) although the first is good. First file cut -> slot shows empty although the second is good, and
+     the next save gets count 1, so loading then returns the OLD save. Host test on the real code. OpenGOAL's code has the same logic.
+  2. `Loader.cpp:1777` `unload_level_gpu_objects`: FIX 103 shares one GPU id between a pool and a non-pool copy; the non-pool copy queues the id for
+     deletion even when `unload_texture_if_idle` just said "keep it". `m_deferred_unloads` also keeps only the first page per id. Files with
+     such sharing: jak1 24/25, jak2 139/148, jak3 226/274. HW log jak2: 9 draws with a deleted id (`slot=4294967295`, lwidea bike).
+  3. `Loader.cpp` `set_want_levels` (~480): `m_prefetch_discard` is cleared while the loader thread still reads that file, so the unwanted level is
+     staged and the game's request is overwritten. `prefetch: abandoned` = 0 in ~60 HW logs.
+  4. `platform.cpp:820` `switch_net_log_init`: without `gk_log_host.txt` it still tries 192.168.0.30:9000: ~2 s at every start, also in the release.
+  5. `LoaderStages.cpp:1532`: Mac/PC only, u32 pointer + byte offset (4x too far) for RGBA textures over 512 KB.
+- **Likely, not proven:** `jak3/dvd_driver.cpp` `read_from_file` reads the card without `SWITCH_FS_LOCK` (jak1/jak2 take it); `asm_funcs_arm64.s` lacks
+  OpenGOAL's x25/x26 save (`df36120ed`, 22 Dec); `HfragDk` `record_world` may use a freed level when no new frame arrives during an unload.
+- **Small:** `HfragDk` `load_level` never releases the old montage buffer (17 KB per desert load, every frame if its render targets fail);
+  `upload_rgba8`/`upload_bcn` keep the memory range when the submit fails; `fopen` used as "exists" and never closed; frame grab always in jak2/.
+- **Not read:** ocean, Merc/Direct/Eye/Sky passes, most of `dkgl_frame.cpp`, most GOAL changes, Python scripts. Static analyzer and
+  ASan/UBSan tests were still running when this was written.
+
+## 2026-12-24 (later) - FIX 195-200: the nine bugs above are fixed (AI-assisted). NOT on the card, NOT HW-tested, not committed.
+- **195 saves** (`kmemcard.cpp`): both files of a slot are checked (`mc_bank_is_intact`), newest undamaged one wins for show/load/save;
+  a skipped "unchanged" save no longer flips the bank.
+- **196 cancelled background load** (`loader_request.h`, `Loader.cpp` `m_file_in_flight`): cancel is remembered until the file read ends.
+- **197 shared textures** (`TexturePool`, `unload_level_gpu_objects`): an id is deleted only when no pool entry still holds it.
+- **198 live log** (`net_log_host.h`, `platform.cpp`): off unless `sdmc:/gk_log_host.txt` has an address (or nxlink start). To use it again:
+  put `192.168.0.30:9000` in that file.
+- **199 jak3 SD lock** (`dvd_driver.cpp`, `iso_cd.cpp`); level files are read in 512 KB slices (`read_binary_file_sliced`) so the lock is
+  never held for a whole file.
+- **200 desert ground** (`HfragDk`): one montage buffer per slot, `on_level_unload` drops the level pointer, 60 frames between failed tries.
+- Also: `LoaderStages.cpp` row offset (Mac/PC), `asm_funcs_arm64.s` saves x25/x26 (OpenGOAL `df36120ed`).
+- **Tests:** `test_bug_fixes_195_200.cpp` (12) + x25/x26 in `test_goal_trampolines_arm64.cpp`; ASan/UBSan clean. ARM and texture tests fail
+  on the old code. `Jak1KernelTest.*` crashes on this Mac (exit 132), same with the old ARM code.
+- **Builds:** jak1 `1d9b734d`, jak2 `dac95e0c`, jak3 `d9523d93`; all three start in Ryujinx, 0 fatals. The dark "JAK II" logo there is also in
+  the card's build `8af72703`.
+- HW check: `[net] live log off` in the run log, `prefetch: abandoned` may now appear, no `slot=4294967295`, music/voices fine in jak3.

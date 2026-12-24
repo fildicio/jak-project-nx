@@ -58,8 +58,20 @@ TEST(TieReplay, BuildMatchesLevelData) {
     GTEST_SKIP() << "no replay data (see docs/deko3d/REPLAY_TEST.md)";
   }
   dktie::capture_chain(g_tie_chain.data(), g_tie_start);
+  // full detail everywhere here; the far version has its own test below (FIX 193)
+  std::vector<std::vector<dkprep::TieFar>> saved(dktie::kNumPasses);
+  for (int b = 0; b < dktie::kNumPasses; b++) {
+    if (const auto* pc = dktie::captured_pc(b)) {
+      std::swap(saved[b], const_cast<LevelData*>(dktf_host_level(pc->level_name))->dk_prep.tie_far);
+    }
+  }
   for (int i = 0; i < 4; i++) {  // 4 builds: every ring slot grows once
     dktie::build_frame(nullptr);
+  }
+  for (int b = 0; b < dktie::kNumPasses; b++) {
+    if (const auto* pc = dktie::captured_pc(b)) {
+      std::swap(saved[b], const_cast<LevelData*>(dktf_host_level(pc->level_name))->dk_prep.tie_far);
+    }
   }
   const auto& f = dktie::frame_draws();
 
@@ -149,6 +161,87 @@ TEST(TieReplay, BuildMatchesLevelData) {
   std::printf("dk-tie: %zu draws (%u wind, %u envmap), %u tris, %zu cams -> %s\n",
               f.draws.size(), f.wind_draws, f.envmap_draws, f.tris, f.cams.size(),
               ok ? "PASS" : "FAIL");
+}
+
+// FIX 193: walk from the village centre outwards with village2 + rolling loaded (the slow place on the
+// Switch). Every node must be drawn exactly once, in one of the two versions, on every frame.
+TEST(TieReplay, FarSceneryIsDrawnOnceAndCheaper) {
+  if (!dk_replay_load(&g_tie_chain, &g_tie_start)) {
+    GTEST_SKIP() << "no replay data (see docs/deko3d/REPLAY_TEST.md)";
+  }
+  const char* names[2] = {"village2", "rolling"};
+  const LevelData* ld[2] = {dktf_host_level(names[0]), dktf_host_level(names[1])};
+  if (!ld[0] || !ld[1]) {
+    GTEST_SKIP() << "no village2/rolling";
+  }
+  dktie::capture_chain(g_tie_chain.data(), g_tie_start);
+  ASSERT_NE(dktie::captured_pc(0), nullptr);
+  if (dktie::captured_pc(1) == nullptr) {
+    GTEST_SKIP() << "dump has one level only";
+  }
+  math::Vector4f mid(0.f, 0.f, 0.f, 0.f);
+  const auto& vn = ld[0]->level->tie_trees[0][0].bvh.vis_nodes;
+  for (const auto& v : vn) {
+    mid += v.bsphere;
+  }
+  mid /= (float)vn.size();
+  const auto& f = dktie::frame_draws();
+  // triangles of every node, per level / tree / version
+  auto node_tris = [](const tfrag3::TieTree& t) {
+    std::vector<u64> out(t.bvh.vis_nodes.size(), 0);
+    for (const auto& d : t.static_draws) {
+      for (const auto& g : d.vis_groups) {
+        out.at(g.vis_idx_in_pc_bvh) += g.num_tris;
+      }
+    }
+    return out;
+  };
+  for (int step = 0; step < 12; step++) {
+    u64 want = 0, full = 0;
+    size_t far_nodes = 0;
+    for (int b = 0; b < 2; b++) {
+      auto* pc = const_cast<TfragPcPortData*>(dktie::captured_pc(b));
+      std::strcpy(pc->level_name, names[b]);
+      pc->camera.trans = mid;
+      pc->camera.trans.x() += (step - 6) * 60.f * 4096.f;
+      for (int k = 0; k < 4; k++) {  // look everywhere at once
+        for (int p = 0; p < 3; p++) {
+          pc->camera.planes[p][k] = 0.f;
+        }
+        pc->camera.planes[3][k] = -1e20f;
+      }
+    }
+    dktie::build_frame(nullptr);
+    ASSERT_EQ(f.dropped, 0u) << "step " << step;
+    for (int b = 0; b < 2; b++) {
+      for (size_t t = 0; t < ld[b]->level->tie_trees[0].size(); t++) {
+        const auto near = node_tris(ld[b]->level->tie_trees[0][t]);
+        const auto far = node_tris(ld[b]->level->tie_trees[3][t]);
+        const auto& tf = ld[b]->dk_prep.tie_far.at(t);
+        ASSERT_EQ(tf.is_far.size(), near.size());
+        const auto& tr = dktie::captured_pc(b)->camera.trans;
+        for (size_t i = 0; i < near.size(); i++) {
+          const auto& bs = ld[b]->level->tie_trees[0][t].bvh.vis_nodes[i].bsphere;
+          const float dx = bs.x() - tr.x(), dy = bs.y() - tr.y(), dz = bs.z() - tr.z();
+          const float dist = std::sqrt(dx * dx + dy * dy + dz * dz) - bs.w();
+          if (tf.is_far[i]) {
+            EXPECT_GT(dist, 200.f * 4096.f);
+            far_nodes++;
+          }
+          EXPECT_EQ(near[i] == 0, far[i] == 0);  // nothing may vanish far away
+          want += tf.is_far[i] ? far[i] : near[i];
+          full += near[i];
+        }
+      }
+    }
+    EXPECT_EQ((u64)f.tris, want) << "step " << step;
+    std::printf("dk-tie far: x %+4d m, %zu far nodes, %llu -> %u tris (%.0f%%), %zu draws\n",
+                (step - 6) * 60, far_nodes, (unsigned long long)full, f.tris,
+                100.0 * f.tris / full, f.draws.size());
+    if (step == 6) {
+      EXPECT_LT(f.tris, full * 6 / 10);
+    }
+  }
 }
 
 // T76: the wind camera must draw a local vertex where the plain camera draws its world point.

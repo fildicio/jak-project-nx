@@ -4,6 +4,7 @@
 #include "common/custom_data/Tfrag3Data.h"
 #include "common/util/Timer.h"
 
+#include "game/graphics/deko3d_renderer/dk_level_prep.h"
 #include "game/graphics/opengl_renderer/loader/GpuBufferPool.h"
 #include "game/graphics/texture/TexturePool.h"
 
@@ -42,6 +43,7 @@ struct LevelData {
   // `textures` may hold the same name more than once - unload dedupes it.
   std::unordered_map<u64, u32> tex_dedup;
   int tex_dedup_hits = 0;
+  dkprep::LevelPrep dk_prep;  // FIX 193: made by the loader thread, read by ShrubDk/TieDk
 };
 
 struct MercRef {

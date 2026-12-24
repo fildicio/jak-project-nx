@@ -21,6 +21,12 @@ LOG="$BUILD/ai-check.log"
 IMAGE="devkitpro/devkita64:latest"
 mkdir -p "$BUILD"
 
+# FIX 190: libnx's pthread_detach always fails, so std::thread::detach() throws and the game quits at
+# boot. The Mac tests cannot see it (detach works there).
+if grep -rnE '^[^/]*(\.|->)detach\(\)|^[^/]*pthread_detach\(' game common --include='*.cpp' --include='*.h' --include='*.c'; then
+  echo "FAIL: thread detach is not supported on the Switch (libnx returns ENOSYS)"; exit 1
+fi
+
 if [[ $NO_BUILD -eq 0 ]]; then
   echo "== build $GAME (log: $LOG)"
   if ! docker run --rm -v "$ROOT:/work" -w /work "$IMAGE" \

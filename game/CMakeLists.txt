@@ -660,17 +660,18 @@ if(NINTENDO_SWITCH)
     # 2026-11-15 (AI-assisted, user choice): the home-menu icon is the OpenGOAL logo again
     # (gk-logo-jakN.jpg = the FIX 61 app256 masks as 256x256 JPEG; hbmenu only reads JPEG).
     # The box-art gk-icon-jakN.jpg files stay as the fallback.
+    # 2026-12-23 (AI-assisted, user choice): new box art, gk-cover-jakN.jpg. The NSP launchers use the same files.
     if(SWITCH_GAME STREQUAL "jak2")
         set(GK_NRO_TITLE "Jak II")
-        set(GK_NRO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-logo-jak2.jpg")
+        set(GK_NRO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-cover-jak2.jpg")
         set(GK_NRO_ICON_FALLBACK "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-icon-jak2.jpg")
     elseif(SWITCH_GAME STREQUAL "jak3")
         set(GK_NRO_TITLE "Jak 3")
-        set(GK_NRO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-logo-jak3.jpg")
+        set(GK_NRO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-cover-jak3.jpg")
         set(GK_NRO_ICON_FALLBACK "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-icon-jak3.jpg")
     else()
         set(GK_NRO_TITLE "Jak and Daxter")
-        set(GK_NRO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-logo-jak1.jpg")
+        set(GK_NRO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-cover-jak1.jpg")
         set(GK_NRO_ICON_FALLBACK "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-icon-jak1.jpg")
     endif()
 

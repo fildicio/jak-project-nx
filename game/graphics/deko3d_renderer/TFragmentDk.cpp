@@ -20,6 +20,7 @@
 #include "common/versions/versions.h"                // §7.2 phase 1: set_game pick
 
 #include "game/graphics/deko3d_renderer/dk_buffer_pool.h"
+#include "game/graphics/deko3d_renderer/dk_index_ring.h"
 #include "game/graphics/deko3d_renderer/dk_texture_gpu.h"
 #include "game/graphics/deko3d_renderer/dkgl/dkgl_frame.h"
 #include "game/graphics/gfx.h"  // Step 6: g_global_settings.lod_tfrag
@@ -268,7 +269,6 @@ int s_pass_count = kNumPasses;
 constexpr int kJak1LevelMax = 2;                // jak1 LEVEL_MAX (num_vis_to_copy)
 constexpr uint32_t kMaxDraws = 2500;            // keeps the frame cmd slice from overflowing
 constexpr int kTodColors = 8192;                // TFragment::TIME_OF_DAY_COLOR_COUNT
-constexpr int kIdxSlots = 3;                    // index ring slots; see ring_begin()
 
 struct Captured {
   bool valid = false;
@@ -388,33 +388,8 @@ bool walk_bucket(const void* data,
   return got;
 }
 
-// ---- per-frame index ring: kIdxSlots pool chunks, one per frame -------------------------
-// A slot is rewritten kIdxSlots builds later. Each build is followed by one present, and
-// present N waits for frame N-2's fence, so by build k+3 frame k's GPU work is finished.
-struct IdxSlot {
-  dkpool::PoolBuffer pb;
-  uint32_t used = 0;
-  uint32_t want = 0;  // bytes the last build in this slot would have needed
-};
-IdxSlot s_idx[kIdxSlots];
+dkidx::IndexRing s_ring(4u << 20);  // FIX 193
 uint32_t s_build = 0;
-
-IdxSlot* ring_begin() {
-  IdxSlot* s = &s_idx[s_build % kIdxSlots];
-  s->used = 0;
-  dkpool::BufferPool* pool = dkdev::buffer_pool();
-  const uint32_t need = std::max<uint32_t>(4u << 20, s->want + s->want / 2);
-  if (pool && (!s->pb.ok() || s->pb.capacity < s->want)) {
-    if (s->pb.ok()) {
-      pool->release(s->pb.id);  // safe: this slot's last frame is done (see above)
-    }
-    s->pb = pool->acquire(need);
-    switch_run_logf("[dk] tfrag index ring slot %u: %u KB %s", s_build % kIdxSlots, need >> 10,
-                    s->pb.ok() ? "ok" : "FAILED");
-  }
-  s->want = 0;
-  return s;
-}
 
 // ---- time-of-day palettes: one 8192x1 RGBA8 texture per tree, recycled -----------------
 struct TodEntry {
@@ -725,7 +700,9 @@ void build_frame(Loader* loader) {
     gold("fog %u %u %u %u", s_fog[0], s_fog[1], s_fog[2], s_fog[3]);
   }
   s_build++;
-  IdxSlot* ring = ring_begin();
+  dkpool::BufferPool* pool = dkdev::buffer_pool();
+  s_ring.begin(pool);
+  uint32_t ring_used = 0;
   static std::vector<u8> vis;
   static std::vector<std::pair<int, int>> groups;
   static std::vector<u32> idx;
@@ -811,17 +788,18 @@ void build_frame(Loader* loader) {
         gold("tree pass %d t %zu kind %d idx %u tris %u hash %08x", b, t, (int)tree.kind, n, tris,
              fnv1a(idx.data(), bytes));
       }
-      ring->want += bytes;
-      if (!ring->pb.ok() || ring->used + bytes > ring->pb.capacity) {
+      uint64_t idx_gpu = 0;
+      uint8_t* idx_cpu = s_ring.reserve(pool, bytes, &idx_gpu);
+      if (idx_cpu == nullptr) {
         s_frame.dropped += (uint32_t)tree.draws.size();
         if (s_golden) {
           gold("drop pass %d tree %zu ring-full", b, t);
         }
-        continue;  // ring_begin grows the slot next time this slot comes round
+        continue;  // GPU memory pool full
       }
-      const uint32_t base = ring->used;
-      memcpy(ring->pb.cpu + base, idx.data(), bytes);
-      ring->used += (bytes + 255) & ~255u;
+      const uint32_t base = ring_used;  // only for the golden text
+      ring_used += (bytes + 255) & ~255u;
+      memcpy(idx_cpu, idx.data(), bytes);
       s_frame.tris += tris;
 
       for (size_t i = 0; i < tree.draws.size(); i++) {
@@ -836,7 +814,7 @@ void build_frame(Loader* loader) {
         DrawCmd c;
         c.vert_gpu = vb->gpu;
         c.vert_bytes = vb->capacity;
-        c.idx_gpu = ring->pb.gpu + base + (uint64_t)groups[i].first * 4;
+        c.idx_gpu = idx_gpu + (uint64_t)groups[i].first * 4;
         c.idx_count = (uint32_t)groups[i].second;
         if (draw.tree_tex_id >= 0 && (size_t)draw.tree_tex_id < ld->textures.size()) {
           c.tex_id = ld->textures[draw.tree_tex_id];
@@ -862,7 +840,6 @@ void build_frame(Loader* loader) {
       }
     }
   }
-  ring->want = std::max(ring->want, ring->used);
   tod_evict_unused();
   if (s_golden) {
     gold("sum draws %zu tris %u dropped %u alpha %u", s_frame.draws.size(), s_frame.tris,

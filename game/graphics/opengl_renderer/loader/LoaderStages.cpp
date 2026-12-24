@@ -8,6 +8,7 @@
 #include <unistd.h>
 #endif
 
+#include "game/graphics/opengl_renderer/loader/loader_chunks.h"
 #include "LoaderStages.h"
 #include "game/runtime.h"  // g_game_version (jak2-only dk BCn path)
 
@@ -1528,7 +1529,7 @@ class TextureLoaderStage : public LoaderStage {
         glBindTexture(GL_TEXTURE_2D, m_cur_tex);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, m_cur_row, tex.w, rows, GL_RGBA,
                         GL_UNSIGNED_BYTE,
-                        tex.data.data() + (size_t)m_cur_row * row_bytes);
+                        loader_chunks::rgba_row(tex.data.data(), tex.w, m_cur_row));
         m_cur_row += rows;
         if (timer.getMs() > LOAD_BUDGET) {
           return false;  // out of budget mid-texture; resume next frame
@@ -2036,7 +2037,7 @@ class TieLoadStage : public LoaderStage {
 class CollideLoaderStage : public LoaderStage {
  public:
   CollideLoaderStage() : LoaderStage("collide") {}
-  bool run(Timer& /*timer*/, LoaderInput& data) override {
+  bool run(Timer& timer, LoaderInput& data) override {
     if (m_done) {
       return true;
     }
@@ -2049,21 +2050,18 @@ class CollideLoaderStage : public LoaderStage {
       return false;
     }
 
-    u32 start = m_vtx;
-    u32 end =
-        std::min((u32)data.lev_data->level->collision.vertices.size(), start + STAGE_VERT_CHUNK);
-    upload_to_buffer(GL_ARRAY_BUFFER, data.lev_data->collide_vertices,
-                     start * sizeof(tfrag3::CollisionMesh::Vertex),
-                     (end - start) * sizeof(tfrag3::CollisionMesh::Vertex),
-                     data.lev_data->level->collision.vertices.data() + start);
-    m_vtx = end;
-
-    if (m_vtx == data.lev_data->level->collision.vertices.size()) {
-      m_done = true;
-      return true;
-    } else {
-      return false;
-    }
+    const auto& verts = data.lev_data->level->collision.vertices;
+    u32 sent = 0;
+    m_done = loader_chunks::upload(  // FIX 183
+        &m_vtx, (u32)verts.size(), sizeof(tfrag3::CollisionMesh::Vertex), MAX_STAGE_UPLOAD_KB,
+        &sent,
+        [&](u32 first, u32 count) {
+          upload_to_buffer(GL_ARRAY_BUFFER, data.lev_data->collide_vertices,
+                           first * sizeof(tfrag3::CollisionMesh::Vertex),
+                           count * sizeof(tfrag3::CollisionMesh::Vertex), verts.data() + first);
+        },
+        [&]() { return timer.getMs() > LOAD_BUDGET; });
+    return m_done;
   }
   void reset() override {
     m_opengl_created = false;
@@ -2104,7 +2102,7 @@ class HfragLoaderStage : public LoaderStage {
     m_idx = 0;
   }
 
-  bool run(Timer&, LoaderInput& data) override {
+  bool run(Timer& timer, LoaderInput& data) override {
     if (m_done) {
       return true;
     }
@@ -2121,35 +2119,38 @@ class HfragLoaderStage : public LoaderStage {
       m_opengl = true;
     }
 
+    // FIX 183: as much as this frame's budget allows, not one chunk per frame.
+    const auto& hfrag = data.lev_data->level->hfrag;
+    const auto out_of_time = [&]() { return timer.getMs() > LOAD_BUDGET; };
+    u32 sent = 0;
     if (!m_vtx_uploaded) {
-      u32 start = m_idx;
-      m_idx = std::min(start + STAGE_VERT_CHUNK,
-                      (u32)data.lev_data->level->hfrag.indices.size());
-      upload_to_buffer(GL_ARRAY_BUFFER, data.lev_data->hfrag_indices, start * sizeof(u32),
-                       (m_idx - start) * sizeof(u32),
-                       data.lev_data->level->hfrag.indices.data() + start);
-      if (m_idx != data.lev_data->level->hfrag.indices.size()) {
+      if (!loader_chunks::upload(
+              &m_idx, (u32)hfrag.indices.size(), sizeof(u32), MAX_STAGE_UPLOAD_KB, &sent,
+              [&](u32 first, u32 count) {
+                upload_to_buffer(GL_ARRAY_BUFFER, data.lev_data->hfrag_indices,
+                                 first * sizeof(u32), count * sizeof(u32),
+                                 hfrag.indices.data() + first);
+              },
+              out_of_time)) {
         return false;
-      } else {
-        m_idx = 0;
-        m_vtx_uploaded = true;
+      }
+      m_idx = 0;
+      m_vtx_uploaded = true;
+      if (sent != 0 && (out_of_time() || sent / 1024 >= MAX_STAGE_UPLOAD_KB)) {
+        return false;
       }
     }
 
-    u32 start = m_idx;
-    m_idx = std::min(start + STAGE_VERT_CHUNK, (u32)data.lev_data->level->hfrag.vertices.size());
-    upload_to_buffer(GL_ARRAY_BUFFER, data.lev_data->hfrag_vertices,
-                     start * sizeof(tfrag3::HfragmentVertex),
-                     (m_idx - start) * sizeof(tfrag3::HfragmentVertex),
-                     data.lev_data->level->hfrag.vertices.data() + start);
-
-    if (m_idx != data.lev_data->level->hfrag.vertices.size()) {
-      return false;
-    } else {
-      m_done = true;
-      return true;
-    }
-    return true;
+    m_done = loader_chunks::upload(
+        &m_idx, (u32)hfrag.vertices.size(), sizeof(tfrag3::HfragmentVertex), MAX_STAGE_UPLOAD_KB,
+        &sent,
+        [&](u32 first, u32 count) {
+          upload_to_buffer(GL_ARRAY_BUFFER, data.lev_data->hfrag_vertices,
+                           first * sizeof(tfrag3::HfragmentVertex),
+                           count * sizeof(tfrag3::HfragmentVertex), hfrag.vertices.data() + first);
+        },
+        out_of_time);
+    return m_done;
   }
 
  private:
