@@ -4061,8 +4061,8 @@ check-switch jak3 PASS. Both files are needed.
   Also there with nro `3b1bac00` (before FIX 191), so not caused by FIX 191-193.
 - Card: TIT.DGO replaced, backup `TIT.DGO.bak-pre194`. Emulator checked, NOT HW-tested. Desktop zips / release still have the old TIT.DGO.
 
-## 2026-12-24 - MIT licence for the port's own code + bug analysis (AI-assisted). NO source change, nothing fixed yet.
-- **Licence:** `LICENSE-MIT` + `LICENSING.md` (file lists), `CREDITS.md` points to them. `LICENSE` (OpenGOAL, ISC) unchanged. Lines by
+## 2026-12-24 - licence for the port's own code + bug analysis (AI-assisted). NO source change, nothing fixed yet.
+- **Licence:** `LICENSE-PORT` (permission required, no commercial use; it replaced MIT the same day) + `LICENSING.md` (file lists), `CREDITS.md` points to them. `LICENSE` (OpenGOAL, ISC) unchanged. Lines by
   Mourad Dardakh (Pokeko) in 37 files stay ISC until they agree. No SPDX headers added.
 - **Proven bugs (fix order):**
   1. `kmemcard.cpp` `mc_worker_load` / `pc_update_card` / `mc_dispatch_save_async`: a save cut short by a crash or power loss.
