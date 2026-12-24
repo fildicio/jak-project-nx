@@ -505,7 +505,7 @@ std::vector<uint8_t> read_binary_file_sliced(const fs::path& path) {
   while (ok && done < data.size()) {
     {
       SWITCH_FS_LOCK();
-      const size_t n = std::min(kSlice, data.size() - done);
+      const size_t n = std::min<size_t>(kSlice, data.size() - done);
       ok = fread(data.data() + done, 1, n, fp) == n;
       done += n;
     }

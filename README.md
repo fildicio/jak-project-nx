@@ -88,3 +88,69 @@ Open **PowerShell** or **CMD** in your project root folder and run `extractor.ex
 
 # For Jak 3
 .\extractor.exe ".\jak3.iso" --extract --decompile --compile --game jak3 --instruction-set arm64 --proj-path "."
+```
+
+---
+
+### Step 3: Copy the Game to the SD Card
+
+In the project root folder, in **MSYS2** (or a macOS/Linux terminal), for each game you own. Example for Jak 1:
+
+```bash
+mkdir -p build-switch/game
+cp jak1.nro build-switch/game/gk.nro        # the NRO from the Releases page
+GAME=jak1 ./scripts/package-switch.sh build-switch iso_data/jak1 build-switch/sd-card
+```
+
+For the other games, use `jak2.nro` with `GAME=jak2` and `iso_data/jak2`, or `jak3.nro` with `GAME=jak3` and `iso_data/jak3`. Then copy the `switch` folder from `build-switch/sd-card/` to the root of your SD card.
+
+**Updating:** replace only the `.nro` file. Your saves are in `sdmc:/switch/jakN/OpenGOAL/`, so do not delete the game folder.
+
+You can now start the game from hbmenu with full memory (hold **R** while opening any installed game). For a home-screen icon and the 4th CPU core, continue with Step 4.
+
+---
+
+### Step 4 (optional): Home-Screen Icons (NSP) with the 4th CPU Core
+
+The NSP is only a small launcher: it starts the `.nro` on your SD card. It contains no game data and no keys, and game updates do not need a new NSP. Games started this way may use the 4th CPU core, which the port uses to load areas in the background. A game started from hbmenu can only use that core if the title you opened allows it.
+
+**You need:**
+
+- macOS, Linux or Windows with WSL2, with `git`, `make`, a C compiler, `python3` and [Docker](https://www.docker.com/) running.
+- A `prod.keys` file dumped from **your own console**. Never share it, and never add it to an issue.
+- A Switch with custom firmware that can install homebrew NSPs.
+
+**1. Name the game files as the launchers expect them:**
+
+| Game | File on the SD card | Title ID |
+|---|---|---|
+| Jak 1 | `sdmc:/switch/jak1/jak1.nro` | `0589C457EB868000` |
+| Jak II | `sdmc:/switch/jak2/jak2.nro` | `056600FEF1158000` |
+| Jak 3 | `sdmc:/switch/jak3/gk.nro` | `052E968DF048A000` |
+
+After Step 3 every game is called `gk.nro`: rename it for Jak 1 and Jak II, and leave it for Jak 3.
+
+**2. Build the packing tool** (in any folder):
+
+```bash
+git clone https://github.com/rlaphoenix/hacBrewPack.git
+cd hacBrewPack
+cp config.mk.template config.mk
+make
+```
+
+**3. Build the three launchers** (in the project root folder, with your own paths):
+
+```bash
+KEYS="$HOME/.switch/prod.keys" \
+HACBREWPACK="/path/to/hacBrewPack/hacbrewpack" \
+bash scripts/switch/make_forwarder_nsp.sh
+```
+
+This writes `nsp/jak1-4cores.nsp`, `nsp/jak2-4cores.nsp` and `nsp/jak3-4cores.nsp`. The keys file is only read, never copied. The home-screen pictures are `game/switch/gk-cover-jak1.jpg`, `gk-cover-jak2.jpg` and `gk-cover-jak3.jpg` (256 x 256 JPEG).
+
+**4. Install** the `.nsp` files with your usual title installer. If you have older Jak icons, delete those icons first (not the `switch/jakN` folders) and restart the console.
+
+**5. Check the 4th core:** play for a minute, then look in `sdmc:/switch/jakN/gk_run_log.txt`. `process core mask = 0xf` means the game may use all four cores; `0x7` means only three.
+
+**If an icon opens and closes at once:** check the file name in the table above, then read `launcher_log.txt` in the same folder. It shows where the start stopped.

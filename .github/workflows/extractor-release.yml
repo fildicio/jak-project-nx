@@ -325,7 +325,11 @@ jobs:
     needs: [windows, linux, macos]
     # Only tag pushes attach to a release; manual dispatch runs stop after the
     # workflow artifacts.
-    if: startsWith(github.ref, 'refs/tags/v')
+    # macOS is optional: v.1.1.5 - v.1.1.7 got no downloads at all because GitHub had no free
+    # macOS runner.
+    if: >-
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      needs.windows.result == 'success' && needs.linux.result == 'success'
     runs-on: ubuntu-22.04
     permissions:
       contents: write
