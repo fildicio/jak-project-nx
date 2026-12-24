@@ -21,6 +21,7 @@ This repository adapts that work to run on the Nintendo Switch, replacing the up
 
 - **Acknowledgments:** Special thanks to **Pokeko** — this port wouldn't be possible without their invaluable help and contributions.
 - The overwhelming majority of this codebase originates from [open-goal/jak-project](https://github.com/open-goal/jak-project), licensed under the **ISC License** — see [LICENSE](LICENSE).
+- The code written for this port by Filippo di Ciocchis (fildicio) is under the **MIT License** — see [LICENSE-MIT](LICENSE-MIT); [LICENSING.md](LICENSING.md) lists which files.
 - Full attribution for OpenGOAL, devkitPro/libnx, and other third-party libraries can be found in [CREDITS.md](CREDITS.md).
 
 ### Support & Donations
