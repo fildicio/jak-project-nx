@@ -890,7 +890,9 @@
                (when (or (!= (-> *setting-control* user-current letterbox) 0.0)
                          (< (-> *display* base-clock frame-counter) (-> *game-info* letterbox-time))
                          )
+                 ;; og:preserve-this FIX 201 (Switch): these are the PS2 4:3 bars, a 16:9 screen needs none
                  (when (and (= (-> *setting-control* user-current aspect-ratio) 'aspect4x3)
+                            (#if PC_PORT (or (-> *pc-settings* use-vis?) (< (-> *pc-settings* aspect-ratio) ASPECT_16X9)) #t)
                             (or (zero? *screen-shot-work*) (= (-> *screen-shot-work* count) -1))
                             )
                    (let ((f0-24 (the-as float (if (< (-> *display* base-clock frame-counter) (-> *game-info* letterbox-time))
