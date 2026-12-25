@@ -4123,7 +4123,7 @@ check-switch jak3 PASS. Both files are needed.
 - `pc-settings.gc` now saves `aspect-state aspect4x3 16 9 #f`: correct, do NOT "fix" it back. Supersedes the settings advice in DKGL_TODO (a).
 - One emulator crash inside Ryujinx's Vulkan code while two emulators ran at once; not seen when run alone.
 
-## 2026-12-26 - FIX 202-205: speed work (AI-assisted). Host + emulator tested, NOT HW-tested, NOT committed, NOT on the card.
+## 2026-12-26 - FIX 202-205: speed work (AI-assisted). Host + emulator tested, committed (62a1057d1), ON THE CARD (backups `*-pre202`), NOT HW-tested.
 (FIX 201 above IS committed and released: 392977e9f, v.1.1.9.)
 - **FIX 202, visibility strings:** jak3 desert ground (hfrag) now skips what the game's own string marks hidden (tfrag/tie of jak2/3 already did).
   Jak 1 can do it too but is **OFF by default**: in the jungle it removed parts of far trees in plain view (~1500 px), for ~7% less scenery and 0%
@@ -4140,3 +4140,4 @@ check-switch jak3 PASS. Both files are needed.
 - **Tests:** `test_dk_occlusion.cpp` (new); hfrag replay test no longer depends on test order. 108 render/replay tests pass. Suites that crash or fail
   on this Mac (Jak1KernelTest, WithGameTests, VariableTests, CollectionTests, *TypeConsistency...) do the same on the unmodified code.
 - **Builds:** jak1 `92e0b384`, jak2 `7828e040`, jak3 `8d8ee9a7`. Files to copy: 3 nros + GAME.CGO jak2 `4849fb9d`, jak3 `4f442a07`. No NSP change.
+- **2026-12-26 clean-up:** object files in `build-switch-jak1/2/3` deleted (kept: `gk`, `gk.nro`, log), so the next Switch build is a full one.
