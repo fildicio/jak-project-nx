@@ -4141,3 +4141,4 @@ check-switch jak3 PASS. Both files are needed.
   on this Mac (Jak1KernelTest, WithGameTests, VariableTests, CollectionTests, *TypeConsistency...) do the same on the unmodified code.
 - **Builds:** jak1 `92e0b384`, jak2 `7828e040`, jak3 `8d8ee9a7`. Files to copy: 3 nros + GAME.CGO jak2 `4849fb9d`, jak3 `4f442a07`. No NSP change.
 - **2026-12-26 clean-up:** object files in `build-switch-jak1/2/3` deleted (kept: `gk`, `gk.nro`, log), so the next Switch build is a full one.
+- Also deleted (user OK): PAL Jak 1 data (`jak1-pal` in iso_data/out/decompiler_out), Desktop copy of 6 Dec, card nro backups older than `-pre195`. Saves copy: `hw-logs/saves-backup`.
