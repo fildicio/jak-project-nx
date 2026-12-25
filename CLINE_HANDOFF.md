@@ -4122,3 +4122,21 @@ check-switch jak3 PASS. Both files are needed.
 - Also changes (now as upstream OpenGOAL): jak2 HUD offsets, jak3 title logo a bit larger, jak3 turret/prebot/power-game camera distances. HW check those.
 - `pc-settings.gc` now saves `aspect-state aspect4x3 16 9 #f`: correct, do NOT "fix" it back. Supersedes the settings advice in DKGL_TODO (a).
 - One emulator crash inside Ryujinx's Vulkan code while two emulators ran at once; not seen when run alone.
+
+## 2026-12-26 - FIX 202-205: speed work (AI-assisted). Host + emulator tested, NOT HW-tested, NOT committed, NOT on the card.
+(FIX 201 above IS committed and released: 392977e9f, v.1.1.9.)
+- **FIX 202, visibility strings:** jak3 desert ground (hfrag) now skips what the game's own string marks hidden (tfrag/tie of jak2/3 already did).
+  Jak 1 can do it too but is **OFF by default**: in the jungle it removed parts of far trees in plain view (~1500 px), for ~7% less scenery and 0%
+  less ground in the replay frame. On: `sdmc:/gk_occ1.txt`. All off: `sdmc:/gk_noocc.txt`.
+- **Known, older than this work:** the same strings hide a bit of rock ceiling in jak3 Spargus (wascitya-outside-waspala, top edge). Not changed.
+- **FIX 203, early-Z:** `tfrag3_opaque.frag.glsl` = tfrag3 without `discard`, for ground/scenery draws whose alpha test cannot fail (checked at load,
+  `dk_prep`). All games. Off: `sdmc:/gk_nofastz.txt`. Log: `fastz=` in the `[dk] tfrag/tie frame` lines, which now add up all jak2/3 passes.
+- **FIX 204, area loads (jak2/3):** `level-update-after-load` has its per-frame time limit back (3 ms; PS2 0.33 ms; the PC port did all in one frame).
+  No limit while the screen is black. Emulator with a strict 0.15 ms limit: worst call jak3 21.1 -> 8.7 ms, jak2 10.7 -> 4.8 ms, all areas become active.
+  It is only PART of the hitch: `level-birth` (up to ~25-30 ms there, one frame, as on the PS2) is untouched. New profile names `level-*` and
+  `[goal] slow link` (> 8 ms) with `gk_goalprof.txt` tell the rest; the jak2 profiler now reports (it had no frame marker).
+- **FIX 205, LTO:** `SWITCH_LTO=ON bash scripts/build-switch.sh`, default OFF. jak1 built (nro 16.7 -> 14.5 MB) and started in the emulator; speed unknown.
+  Two -Wodr warnings (crash reporter in `platform.cpp` redeclares SymbolTable2/LastSymbol): fix before making it default.
+- **Tests:** `test_dk_occlusion.cpp` (new); hfrag replay test no longer depends on test order. 108 render/replay tests pass. Suites that crash or fail
+  on this Mac (Jak1KernelTest, WithGameTests, VariableTests, CollectionTests, *TypeConsistency...) do the same on the unmodified code.
+- **Builds:** jak1 `92e0b384`, jak2 `7828e040`, jak3 `8d8ee9a7`. Files to copy: 3 nros + GAME.CGO jak2 `4849fb9d`, jak3 `4f442a07`. No NSP change.

@@ -420,7 +420,9 @@ into 7 sections, which might explain the weird sizes in the center.
     (('inactive)
      ;; any request to go inactive should unload.
      (-> this status)
-     (unload! this)
+     (with-pc-profiler "level-unload" ;; FIX 204
+       (unload! this)
+       )
      )
     (('loading)
      (case (-> this status)
@@ -451,7 +453,9 @@ into 7 sections, which might explain the weird sizes in the center.
      (case (-> this status)
        (('loading-done)
         ;; loading-done->loaded, need to log in first
-        (login-begin this)
+        (with-pc-profiler "level-login-begin" ;; FIX 204
+          (login-begin this)
+          )
         )
        (('alive 'active)
         ;; deactivating
@@ -467,7 +471,9 @@ into 7 sections, which might explain the weird sizes in the center.
        (case (-> this status)
          (('loaded)
           ;; loaded (so logged in too), do birth (will set to alive), then try again
-          (birth this)
+          (with-pc-profiler "level-birth" ;; FIX 204
+            (birth this)
+            )
           (level-status-update! this arg0)
           )
          (('alive)
@@ -696,7 +702,9 @@ into 7 sections, which might explain the weird sizes in the center.
      )
     (('login)
      ;; logging in, load already finished. run the login state machine
-     (level-update-after-load this *login-state*)
+     (with-pc-profiler "level-login" ;; FIX 204
+       (level-update-after-load this *login-state*)
+       )
      )
     (('loading-bt)
      ;; last object was loaded, start linking it.
@@ -1098,6 +1106,9 @@ into 7 sections, which might explain the weird sizes in the center.
   this
   )
 
+;; FIX 204: 3 ms of the 300 MHz clock
+(defconstant LOGIN_TIME_LIMIT 900000)
+
 (defun level-update-after-load ((lev level) (lstate login-state))
   "Make progress on login.
    Will set status to loaded when done."
@@ -1110,22 +1121,23 @@ into 7 sections, which might explain the weird sizes in the center.
     (geom-idx int)
     )
 
-  ;; in the pc port, lets just do all the login all at once for now.
-
   (set! *level-index* (-> lev index))
   0
   (let ((drawable-trees (-> lev bsp drawable-trees)))
     ;; periodically, the code would jump back up here, see if it's been too long.
     ;; if so, it would return early.
-    ;(.mfc0 start-time Count)
+    ;; FIX 204: the time limit is back (the PS2 one was 0.33 ms per frame). Without it a whole level was
+    ;; logged in during one frame: a hitch at every area load. While the screen is black everything is
+    ;; still done at once, so loading screens are not longer.
+    (set! start-time (the-as int (get-cpu-clock)))
     (label cfg-1)
-    ;(.mfc0 current-time Count)
-    ;(let ((v1-6 (- current-time start-time)))
-    ;  (when (< #x186a0 v1-6)
-    ;    (set! lev lev)
-    ;    (goto cfg-113)
-    ;    )
-    ;  )
+    (set! current-time (logand #xffffffff (- (the-as int (get-cpu-clock)) start-time)))
+    (when (and (< LOGIN_TIME_LIMIT current-time)
+               (>= (-> *display* base-clock frame-counter) (-> *game-info* blackout-time))
+               )
+      (set! lev lev)
+      (goto cfg-113)
+      )
     (let ((login-state-pos (the-as int (-> lstate pos))))
 
       ;;;;;;;;;;;;;; STATE -1: first pass of tree login, art group login.
@@ -2683,12 +2695,20 @@ into 7 sections, which might explain the weird sizes in the center.
   (local-vars (v1-101 symbol))
   (camera-pos)
   (new 'static 'boxed-array :type symbol :length 0 :allocated-length LEVEL_MAX)
-  (update *setting-control*)
-  (update *gui-control* #t)
-  (update *art-control* #t)
+  (with-pc-profiler "level-settings" ;; FIX 204
+    (update *setting-control*)
+    )
+  (with-pc-profiler "level-gui" ;; FIX 204
+    (update *gui-control* #t)
+    )
+  (with-pc-profiler "level-art" ;; FIX 204
+    (update *art-control* #t)
+    )
   (clear-rec *art-control*)
-  (dotimes (s5-0 LEVEL_MAX)
-    (load-continue (-> this level s5-0))
+  (with-pc-profiler "level-link" ;; FIX 204
+    (dotimes (s5-0 LEVEL_MAX)
+      (load-continue (-> this level s5-0))
+      )
     )
   (dotimes (s5-1 (-> this length))
     (let ((s4-0 (-> this level s5-1)))
@@ -2700,7 +2720,9 @@ into 7 sections, which might explain the weird sizes in the center.
         )
       )
     )
-  (update! *load-state*)
+  (with-pc-profiler "level-state" ;; FIX 204
+    (update! *load-state*)
+    )
 
   (dotimes (s5-2 (-> this length))
     (let ((s4-1 (-> this level s5-2)))

@@ -334,6 +334,10 @@ bool looks_like_tfrag_init(const DmaFollower& d) {
          d.current_tag_vifcode1().immediate == 2;
 }
 
+// The game's visibility strings of this frame, one per level (see capture_fog_gen2; jak1: walk_bucket).
+uint8_t s_occ[10][128 * 16];
+bool s_occ_valid[10] = {};
+
 // One bucket, same reads as TFragment::render (non-child mode). Returns true with
 // out->pc filled when the bucket carried tfrag data.
 bool walk_bucket(const void* data,
@@ -362,7 +366,13 @@ bool walk_bucket(const void* data,
   }
   if (vis_copy && d.current_tag_vifcode1().kind == VifCode::Kind::PC_PORT) {
     for (int i = 0; i < kJak1LevelMax && !at_end(); i++) {
-      d.read_and_advance();  // occlusion string (unused for now: no occlusion culling)
+      // FIX 202: the level's visibility string (GL TFragment.cpp bucket_for_vis_copy). A level that
+      // is not active sends 16 bytes instead.
+      const auto p = d.read_and_advance();
+      if (p.size_bytes == 128 * 16) {
+        memcpy(s_occ[i], p.data, 128 * 16);
+        s_occ_valid[i] = true;
+      }
       d.read_and_advance();
     }
   }
@@ -438,6 +448,12 @@ uint32_t tod_for(const LevelData* ld, const tfrag3::TfragTree& tree, const math:
   return e.id;
 }
 
+// The tree's palette on the GPU holds this frame's colors (false: upload failed, old or empty colors).
+bool tod_ready(const tfrag3::TfragTree& tree, const math::Vector<s32, 4>* itimes) {
+  const auto it = s_tod.find(&tree);
+  return it != s_tod.end() && it->second.valid && !tod_itimes_changed(it->second.itimes, itimes);
+}
+
 void tod_evict_unused() {
   for (auto it = s_tod.begin(); it != s_tod.end();) {
     if (s_build - it->second.last_build > 300) {
@@ -497,6 +513,7 @@ void fill_state(DrawMode m, DrawCmd* c) {
     }
   }
   c->depth_write = m.get_depth_write_enable() && !no_z_write;
+  c->no_discard = c->alpha_min <= 0.f;  // FIX 203: alpha is 0-4, the other limit is 10
 }
 
 }  // namespace
@@ -551,12 +568,18 @@ void fill_draw_state(DrawMode m, DrawCmd* c) {
 // tfrag/tie feed them to cull_check_all_slow. Cleared every frame like GL's reset. Flag
 // sdmc:/gk_noocc.txt turns it off. J3: sized for jak3's 10 levels (jak2 uses 6; the count
 // and the vis bucket id are picked by set_game).
-static uint8_t s_occ[10][128 * 16];
-static bool s_occ_valid[10] = {};
+#if defined(DK_HOST_REPLAY)
+static bool s_host_occ = true;
+void set_occlusion(bool on) {
+  s_host_occ = on;
+}
+#endif
 static bool occlusion_enabled() {
 #if defined(__SWITCH__)
   static const bool s_on = access("sdmc:/gk_noocc.txt", F_OK) != 0;
   return s_on;
+#elif defined(DK_HOST_REPLAY)
+  return s_host_occ;
 #else
   return true;
 #endif
@@ -586,20 +609,43 @@ static void capture_fog_gen2(const void* data, uint32_t buckets_base) {
   }
 }
 
-// gen-2 only (jak2/jak3): the level's occlusion string for pass `pass` (tfrag normal
-// 0..N-1, tfrag trans N..2N-1, tie/shrub 0..N-1 -- `pass % levels` gives the level in
-// every group), or nullptr when the game sent none / the flag is off.
-const uint8_t* occlusion_string(int pass) {
-  if (s_occ_levels == 0 || !occlusion_enabled()) {
+// Jak 1 is off unless sdmc:/gk_occ1.txt exists: its strings also hide far trees that are in plain
+// view (seen in the emulator, same spot in every check), for only a few % less scenery.
+static bool jak1_occlusion_wanted() {
+#if defined(__SWITCH__)
+  static const bool s_on = access("sdmc:/gk_occ1.txt", F_OK) == 0;
+  return s_on;
+#else
+  return true;  // host test
+#endif
+}
+
+const uint8_t* occlusion_string_level(int level) {
+  if (s_occ_levels == 0 && !jak1_occlusion_wanted()) {
     return nullptr;
   }
-  const int lvl = pass % s_occ_levels;
-  return s_occ_valid[lvl] ? s_occ[lvl] : nullptr;
+  if (level < 0 || level >= 10 || !occlusion_enabled()) {
+    return nullptr;
+  }
+  return s_occ_valid[level] ? s_occ[level] : nullptr;
+}
+
+// The occlusion string of the level this tfrag pass draws, or nullptr when the game sent none / the
+// flag is off. gen-2 (jak2/jak3): every group of passes runs over the levels in order. FIX 202: jak1
+// has 2 levels and 8 passes, level 0 = passes 0 and 2-4, level 1 = passes 1 and 5-7 (kJak1Passes).
+const uint8_t* occlusion_string(int pass) {
+  if (s_occ_levels == 0) {
+    return occlusion_string_level(pass == 1 || pass >= 5 ? 1 : 0);
+  }
+  return occlusion_string_level(pass % s_occ_levels);
 }
 
 void capture_chain(const void* data, uint32_t start_offset) {
   for (auto& c : s_cap) {
     c.valid = false;
+  }
+  for (bool& v : s_occ_valid) {  // FIX 202: like GL's reset, a string is only good for its own frame
+    v = false;
   }
   if (data == nullptr) {
     return;
@@ -776,6 +822,13 @@ void build_frame(Loader* loader) {
         vis.resize(tree.bvh.vis_nodes.size());
       }
       cull_check_all_slow(cam.planes, tree.bvh.vis_nodes, dktf::occlusion_string(b), vis.data());
+      // FIX 203: draws whose alpha test can never fail, if the palette on the GPU is a good one.
+      const u8* opaque = nullptr;
+      const auto& opaque_trees = ld->dk_prep.tfrag_opaque[geom];
+      if (t < opaque_trees.size() && opaque_trees[t].size() == tree.draws.size() &&
+          tod_ready(tree, cam.itimes) && dkprep::full_vertex_alpha(cam.itimes)) {
+        opaque = opaque_trees[t].data();
+      }
       groups.resize(tree.draws.size());
       if (idx.size() < tree.unpacked.indices.size()) {  // T86: grow only; shrinking then
         idx.resize(tree.unpacked.indices.size());     // regrowing zero-filled MBs per tree
@@ -826,6 +879,7 @@ void build_frame(Loader* loader) {
         c.cam = cam_idx;
         c.range = (uint8_t)b;  // §7.2 phase 1: record split tag
         fill_state(draw.mode, &c);
+        c.no_discard = c.no_discard || (opaque != nullptr && opaque[i] != 0);
         s_frame.draws.push_back(c);
         if (s_golden) {
           gold("draw pass %d t %zu i %zu tex %d ofs %u n %u strips %d st %d%d%d%d z %d/%u/%d "

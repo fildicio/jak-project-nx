@@ -57,6 +57,7 @@ DkMemBlock data_mem();
 // tfrag3_shaders_loaded() returns true -- copies, not references).
 DkShader tfrag3_vsh();
 DkShader tfrag3_fsh();
+bool tfrag3_fsh_opaque(DkShader* out);  // FIX 203: false = not loaded
 bool tfrag3_shaders_loaded();
 // T72 (AI-assisted): SHRUB shader pair, loaded right after tfrag3 in the same code memblock.
 DkShader shrub_vsh();

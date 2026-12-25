@@ -287,6 +287,7 @@ TEST(DkTfragReplay, MatchesSwitchGolden) {
   // 4 builds: the Switch dump comes after hundreds of frames, so every index ring slot
   // (3 of them) has already grown. The 4th build reuses slot 0 at its grown size.
   std::string host;
+  dktf::set_occlusion(false);  // the dump is older than FIX 202
   for (int i = 0; i < 4; i++) {
     host.clear();
     dktf::set_golden(i == 3 ? &host : nullptr);
@@ -294,6 +295,7 @@ TEST(DkTfragReplay, MatchesSwitchGolden) {
     dktf::build_frame(nullptr);
   }
   dktf::set_golden(nullptr);
+  dktf::set_occlusion(true);
 
   const fs::path out_path = file_util::get_jak_project_dir() / "build-host" / "dk_replay.host.txt";
   file_util::write_text_file(out_path, host);

@@ -9,8 +9,10 @@
 #if defined(__SWITCH__)
 #include <deko3d.h>
 #include <string.h>
+#include <unistd.h>
 
 #include <array>
+#include <utility>
 #include <vector>
 
 #include "game/graphics/deko3d_renderer/dk_ring.h"
@@ -37,6 +39,12 @@ struct FragKey {
 };
 
 // T72 (AI-assisted): [0] = tfrag, [1] = shrub, [2] = tie (T76: tfrag shaders + vertex layout).
+// FIX 203: use the shader without alpha test where the test cannot fail. sdmc:/gk_nofastz.txt = off.
+bool fast_depth_enabled() {
+  static const bool s_on = access("sdmc:/gk_nofastz.txt", F_OK) != 0;
+  return s_on;
+}
+
 uint64_t s_frames[3] = {};
 uint32_t s_draws[3] = {}, s_misses[3] = {}, s_ubo_fail[3] = {};
 
@@ -99,7 +107,13 @@ void record_list(const FrameDraws& f, int fb_w, int fb_h, int k, int range = -1,
   DkShader bfsh = dkdev::etie_base_fsh();
   DkShader const* bsh[] = {&bvsh, &bfsh};
   const bool have_etie_base = k == 2 && dkdev::etie_base_shaders_loaded();
-  int shader_sel = 0;  // bound pair: 0 tfrag3/shrub, 1 etie_base (T97), 2 etie shine
+  // FIX 203: tfrag3 without "discard"; the GPU can then skip hidden pixels before shading them.
+  DkShader ofsh;
+  const bool have_opaque =
+      k != 1 && fast_depth_enabled() && dkdev::tfrag3_fsh_opaque(&ofsh);
+  DkShader const* osh[] = {&vsh, &ofsh};
+  uint32_t fast_draws = 0;
+  int shader_sel = 0;  // bound pair: 0 tfrag3/shrub, 1 etie_base (T97), 2 etie shine, 3 opaque
   std::vector<uint64_t> etie_ubo(f.etie.size(), 0);
   dkCmdBufBindImageDescriptorSet(cb, data + dkdev::desc_off() + 0x100, kTexImages);
   if (const uint32_t inv = dktexgpu::desc_invalidate_flags()) {  // FIX 159
@@ -207,19 +221,20 @@ void record_list(const FrameDraws& f, int fb_w, int fb_h, int k, int range = -1,
                           : (c.etie_base >= 0 && have_etie_base &&
                                      (size_t)c.etie_base < f.etie.size()
                                  ? 1
-                                 : 0);
+                                 : (have_opaque && pass == 0 && c.no_discard ? 3 : 0));
       if (sel != shader_sel) {
         shader_sel = sel;
         dkCmdBufBindShaders(cb, DkStageFlag_GraphicsMask,
-                            sel == 2 ? esh : sel == 1 ? bsh : sh, 2);
-        // etie_base reads locs 0-2 only (same layout as tfrag3); ETIE reads 0-4.
+                            sel == 3 ? osh : sel == 2 ? esh : sel == 1 ? bsh : sh, 2);
+        // etie_base and opaque read locs 0-2 only (same layout as tfrag3); ETIE reads 0-4.
         if (sel == 2) {
           dkCmdBufBindVtxAttribState(cb, kEtieAttribs, 5);
         } else {
           dkCmdBufBindVtxAttribState(cb, kTfragAttribs, 3);
         }
       }
-      if (sel >= 1) {
+      fast_draws += sel == 3;
+      if (sel == 1 || sel == 2) {
         const int8_t ei = sel == 2 ? c.etie : c.etie_base;
         uint64_t& eu = etie_ubo[ei];
         if (eu == 0) {
@@ -254,15 +269,21 @@ void record_list(const FrameDraws& f, int fb_w, int fb_h, int k, int range = -1,
       draws++;
     }
   }
+  // jak2/jak3 record one pass per call: add the passes up, the last one of the frame reports.
+  static uint32_t s_sum_draws[3] = {}, s_sum_fast[3] = {};
+  s_sum_draws[k] += draws;
+  s_sum_fast[k] += fast_draws;
   if (stats_tick) {
+    draws = std::exchange(s_sum_draws[k], 0);
+    fast_draws = std::exchange(s_sum_fast[k], 0);
     s_draws[k] = draws;
     s_frames[k]++;
     if (s_frames[k] == 1 || s_frames[k] % 600 == 0) {
       switch_run_logf("[dk] %s frame %llu: cams=%u draws=%u alpha=%u wind=%u tris=%u "
-                      "env=%u dropped=%u misses=%u ubo_fail=%u ubo_used=%u KB",
+                      "env=%u dropped=%u misses=%u ubo_fail=%u ubo_used=%u KB fastz=%u",
                       k == 0 ? "tfrag" : k == 1 ? "shrub" : "tie", (unsigned long long)s_frames[k],
                       (unsigned)f.cams.size(), draws, f.alpha_draws, f.wind_draws, f.tris, f.envmap_draws, f.dropped,
-                      s_misses[k], s_ubo_fail[k], ring->used() / 1024);
+                      s_misses[k], s_ubo_fail[k], ring->used() / 1024, fast_draws);
     }
   }
 }

@@ -468,6 +468,7 @@ if(NINTENDO_SWITCH)
                     etie.vert etie.frag etie_base.vert etie_base.frag
                     merc2.vert merc2.frag
                     sprite3.vert sprite3.frag sprite3_ez.frag
+                    tfrag3_opaque.frag  # FIX 203
                     sprite_lowres.vert sprite_lowres_depth.frag sprite_lowres_comp.frag
                     direct.vert direct.frag
                     eye.vert eye.frag
@@ -617,6 +618,13 @@ endif()
 
 add_executable(gk main.cpp)
 target_link_libraries(gk runtime)
+
+# FIX 205 (AI-assisted): optional link-time optimization of our own C++ (not third-party code).
+# Off by default, see docs/switch and CLINE_HANDOFF.md. Switch only.
+option(SWITCH_LTO "Link-time optimization for the Switch build" OFF)
+if(NINTENDO_SWITCH AND SWITCH_LTO)
+    set_target_properties(common runtime gk PROPERTIES INTERPROCEDURAL_OPTIMIZATION ON)
+endif()
 if(WIN32)
     set_target_properties(gk PROPERTIES VS_DPI_AWARE "PerMonitor")
 endif()

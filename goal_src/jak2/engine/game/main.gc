@@ -856,6 +856,8 @@
    This function is called after actors update."
   (local-vars (a0-94 int) (a0-96 int))
   (with-pp
+    ;; FIX 204: frame marker, without it the Switch profiler (gk_goalprof.txt) never reports in jak2
+    (profiler-instant-event "display-loop-top")
 
     ;; added for PC port : increment this to invalidate some weird task-control caches
     (#when PC_PORT
@@ -1055,7 +1057,9 @@
     (str-play-kick)
 
     ;; handle spawning/despawning as needed.
-    (level-update *level*)
+    (with-pc-profiler "level-update" ;; FIX 204
+      (level-update *level*)
+      )
 
     ;; do some memory card operations, check auto-save
     (mc-run)

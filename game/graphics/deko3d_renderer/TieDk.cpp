@@ -531,7 +531,9 @@ void build_frame(Loader* loader) {
         vis.resize(tree.bvh.vis_nodes.size());
       }
       cull_check_all_slow(cam.planes, tree.bvh.vis_nodes,
-                          s_jak2_style ? dktf::occlusion_string(b) : nullptr, vis.data());
+                          s_jak2_style ? dktf::occlusion_string(b)
+                                       : dktf::occlusion_string_level(b),  // FIX 202: jak1 pass = level
+                          vis.data());
       // FIX 193 (AI-assisted, Switch perf): jak1 draws far nodes with the PS2's far model. From Rock
       // Village the whole Precursor Basin was drawn in full detail (700k+ triangles, 6 ms GPU).
       const auto& far_trees = ld->level->tie_trees[tfrag3::TIE_GEOS - 1];

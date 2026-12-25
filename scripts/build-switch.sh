@@ -31,7 +31,8 @@ cmake -S "${ROOT}" -B "${BUILD_DIR}" -G "${GENERATOR}" \
   -DCMAKE_BUILD_TYPE=Release \
   -DSTATICALLY_LINK=ON \
   -DBUILD_TESTING=OFF \
-  -DSWITCH_GAME="${SWITCH_GAME}"
+  -DSWITCH_GAME="${SWITCH_GAME}" \
+  -DSWITCH_LTO="${SWITCH_LTO:-OFF}"
 
 cmake --build "${BUILD_DIR}" --target gk_nro --parallel "${JOBS:-$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
 

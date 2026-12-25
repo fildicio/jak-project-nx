@@ -65,9 +65,11 @@ TEST(TieReplay, BuildMatchesLevelData) {
       std::swap(saved[b], const_cast<LevelData*>(dktf_host_level(pc->level_name))->dk_prep.tie_far);
     }
   }
+  dktf::set_occlusion(false);  // FIX 202 has its own test (test_dk_occlusion.cpp)
   for (int i = 0; i < 4; i++) {  // 4 builds: every ring slot grows once
     dktie::build_frame(nullptr);
   }
+  dktf::set_occlusion(true);
   for (int b = 0; b < dktie::kNumPasses; b++) {
     if (const auto* pc = dktie::captured_pc(b)) {
       std::swap(saved[b], const_cast<LevelData*>(dktf_host_level(pc->level_name))->dk_prep.tie_far);
@@ -211,7 +213,9 @@ TEST(TieReplay, FarSceneryIsDrawnOnceAndCheaper) {
         pc->camera.planes[3][k] = -1e20f;
       }
     }
+    dktf::set_occlusion(false);  // other levels than the dump's: its strings do not fit
     dktie::build_frame(nullptr);
+    dktf::set_occlusion(true);
     ASSERT_EQ(f.dropped, 0u) << "step " << step;
     for (int b = 0; b < 2; b++) {
       for (size_t t = 0; t < ld[b]->level->tie_trees[0].size(); t++) {

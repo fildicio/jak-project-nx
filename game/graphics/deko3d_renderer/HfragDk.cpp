@@ -104,6 +104,7 @@ constexpr uint32_t kIndsPerBucket = kIndsPerTile * kNumTiles;
 // the packet loop -- on the real jak3 chains the PC_PORT packet is loop read #1.
 struct CapLev {
   bool valid = false;
+  int level = -1;  // FIX 202: draw-level index, for the visibility string
   TfragPcPortData pc;
 };
 CapLev s_cap[kMaxLevels];
@@ -299,6 +300,7 @@ void capture_chain(const void* data, uint32_t start_offset) {
       memcpy(&s_cap[s_ncap].pc, xfer.data, sizeof(TfragPcPortData));
       s_cap[s_ncap].pc.level_name[11] = '\0';
       s_cap[s_ncap].valid = true;
+      s_cap[s_ncap].level = xfer.vifcode1().immediate;
       s_ncap++;
       s_diag.packets++;
       if (!s_first_pkt_logged) {  // FIX 144: instant positive confirmation on HW
@@ -644,8 +646,9 @@ void build_frame(Loader* loader) {
     }
     s_diag.level_ok++;
     L->last_build = s_build;
-    // Visibility: frustum only (GL also applies the occlusion string; the dk
-    // tfrag port skips occlusion the same way).
+    // Visibility: in view and, FIX 202, not hidden by the level's visibility string (GL
+    // render_hfrag_level). Every hidden corner is ground, and montage tiles, not drawn.
+    const uint8_t* occ = dktf::occlusion_string_level(s_cap[c].level);
     for (auto& b : L->bucket_used) {
       b = false;
     }
@@ -655,8 +658,12 @@ void build_frame(Loader* loader) {
         if (corner_idx >= L->hf->corners.size() || corner_idx >= (size_t)kNumCorners) {
           continue;
         }
-        const bool vis =
-            sphere_in_view_ref(L->hf->corners[corner_idx].bsphere, s_cap[c].pc.camera.planes);
+        const auto& corner = L->hf->corners[corner_idx];
+        bool vis = sphere_in_view_ref(corner.bsphere, s_cap[c].pc.camera.planes);
+        const size_t occ_byte = (size_t)L->hf->occlusion_offset + corner.vis_id / 8;
+        if (vis && occ != nullptr && occ_byte < 128 * 16) {
+          vis = (occ[occ_byte] & (1 << (7 - (corner.vis_id & 7)))) != 0;
+        }
         L->corner_vis[corner_idx] = vis;
         if (vis) {
           L->bucket_used[bucket_idx] = true;
@@ -926,13 +933,14 @@ const Diag& diag() {
 }
 
 // FIX 117: test hook -- see HfragDk.h. Appends one packet to this frame's capture.
-void capture_packet(const TfragPcPortData* pc) {
+void capture_packet(const TfragPcPortData* pc, int level) {
   if (pc == nullptr || s_ncap >= kMaxLevels) {
     return;
   }
   memcpy(&s_cap[s_ncap].pc, pc, sizeof(TfragPcPortData));
   s_cap[s_ncap].pc.level_name[11] = '\0';
   s_cap[s_ncap].valid = true;
+  s_cap[s_ncap].level = level;
   s_ncap++;
   s_diag.packets++;
 }

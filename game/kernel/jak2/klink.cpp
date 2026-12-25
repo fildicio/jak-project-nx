@@ -1,6 +1,7 @@
 #include "klink.h"
 
 #include "common/goal_constants.h"
+#include "common/util/Timer.h"
 #include "common/log/log.h"
 #include "common/symbols.h"
 
@@ -12,6 +13,9 @@
 #include "game/kernel/common/memory_layout.h"
 #include "game/kernel/jak2/kscheme.h"
 #include "game/mips2c/mips2c_table.h"
+#ifdef __SWITCH__
+#include "game/switch/run_log.h"
+#endif
 
 #include "fmt/format.h"
 
@@ -665,12 +669,28 @@ u64 link_and_exec_wrapper(u64* args) {
       .offset;
 }
 
+namespace {
+// FIX 204: name the objects whose linking alone costs a visible part of a frame.
+struct SlowLinkLog {
+  Timer timer;
+  ~SlowLinkLog() {
+#ifdef __SWITCH__
+    if (timer.getMs() > 8.0) {
+      switch_run_logf("[goal] slow link: %s %.1f ms", saved_link_control.m_object_name,
+                      timer.getMs());
+    }
+#endif
+  }
+};
+}  // namespace
+
 /*!
  * GOAL exported function for beginning a link with the saved_link_control
  * 47 -> output_load, output_true, execute, 8, force fast
  * 39 -> no 8 (s7)
  */
 uint64_t link_begin(u64* args) {
+  SlowLinkLog slow_link;
   // object data, name size, heap flags
   saved_link_control.jak1_jak2_begin(Ptr<u8>(args[0]), Ptr<char>(args[1]).c(), args[2],
                                      Ptr<kheapinfo>(args[3]), args[4]);
@@ -688,6 +708,7 @@ uint64_t link_begin(u64* args) {
  * GOAL exported function for doing a small amount of linking work on the saved_link_control
  */
 uint64_t link_resume() {
+  SlowLinkLog slow_link;
   auto work_result = saved_link_control.jak2_work();
   if (work_result) {
     // called from goal

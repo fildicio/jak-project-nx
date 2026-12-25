@@ -69,6 +69,6 @@ const Diag& diag();
 // camera) as if the running bucket had sent it, so the host replay can drive
 // build_frame against any level. The recorded chain's bucket 8 is EMPTY (see
 // test_dk_hfrag_replay.cpp), so the load/cull path needs synthetic packets.
-void capture_packet(const TfragPcPortData* pc);
+void capture_packet(const TfragPcPortData* pc, int level = -1);
 
 }  // namespace dkhfrag

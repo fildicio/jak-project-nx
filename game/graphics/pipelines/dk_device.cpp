@@ -62,6 +62,7 @@
 #include "dksh/hfrag_montage_vert_dksh.h"  // T113
 #include "dksh/hfrag_montage_frag_dksh.h"
 #include "dksh/tfrag3_frag_dksh.h"
+#include "dksh/tfrag3_opaque_frag_dksh.h"  // FIX 203
 // jak2 screen constants (HEIGHT_SCALE 0.5, SCISSOR_HEIGHT 416), see game/CMakeLists.txt
 #include "dksh/etie_base_vert_jak2_dksh.h"
 #include "dksh/etie_vert_jak2_dksh.h"
@@ -260,6 +261,8 @@ bool s_have_shaders = false;
 // pair. Inert: nothing reads s_have_tfrag3 yet (T33b adds the getters), so the load runs
 // at boot but its result only moves memblock bytes + the flag.
 DkShader s_tfrag3Vsh, s_tfrag3Fsh;
+DkShader s_tfrag3FshOpaque;  // FIX 203
+bool s_have_tfrag3_opaque = false;
 bool s_have_tfrag3 = false;
 DkShader s_shrubVsh, s_shrubFsh;  // T72
 bool s_have_shrub = false;
@@ -517,6 +520,7 @@ void shutdown() {
   s_have_merc = false;   // T78
   s_have_sprite = false; // T79
   s_have_sprite_ez = false;
+  s_have_tfrag3_opaque = false;
   s_have_sprite_lowres = false;
   s_have_direct = false; // T80
   s_have_eye = false;  // T82
@@ -1035,6 +1039,18 @@ bool init(int fb_width, int fb_height) {
                     sprite_lowres_comp_frag_dksh_size, &code_off);
     switch_run_logf("[dk] low-res particle shaders %s, code used %u KB",
                     s_have_sprite_lowres ? "ok" : "FAILED", (code_off + 1023) / 1024);
+    // FIX 203 (AI-assisted): tfrag3 without alpha test. Optional and last: without it the normal
+    // shader draws everything.
+    DkshHeader oh;
+    memcpy(&oh, tfrag3_opaque_frag_dksh, sizeof(oh));
+    s_have_tfrag3_opaque =
+        s_have_tfrag3 &&
+        align_up(code_off, DK_SHADER_CODE_ALIGNMENT) + oh.code_sz + DK_SHADER_CODE_UNUSABLE_SIZE <=
+            kCodePool &&
+        load_shader(&s_tfrag3FshOpaque, tfrag3_opaque_frag_dksh, tfrag3_opaque_frag_dksh_size,
+                    &code_off);
+    switch_run_logf("[dk] opaque ground shader %s, code used %u of %u B",
+                    s_have_tfrag3_opaque ? "ok" : "unavailable", code_off, (unsigned)kCodePool);
   }
   memset(s_sliceFence, 0, sizeof(s_sliceFence));
   memset(&s_uploadFence, 0, sizeof(s_uploadFence));
@@ -1753,6 +1769,12 @@ DkMemBlock data_mem() { return s_dataMem; }
 // (T38 does) so they are written to be gc-strippable.
 DkShader tfrag3_vsh() { return s_tfrag3Vsh; }
 DkShader tfrag3_fsh() { return s_tfrag3Fsh; }
+bool tfrag3_fsh_opaque(DkShader* out) {  // FIX 203
+  if (s_have_tfrag3_opaque) {
+    *out = s_tfrag3FshOpaque;
+  }
+  return s_have_tfrag3_opaque;
+}
 bool tfrag3_shaders_loaded() { return s_have_tfrag3; }
 DkShader shrub_vsh() { return s_shrubVsh; }
 DkShader shrub_fsh() { return s_shrubFsh; }

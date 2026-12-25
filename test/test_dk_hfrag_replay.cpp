@@ -48,11 +48,12 @@ TEST(HfragReplay, Jak1Bucket8IsEmptyAndNoLevelHasHfrag) {
   // 1) The real chain: bucket 8 (jak1 TIE_NEAR_LEVEL0) must walk as EMPTY --
   //    head NEXT, then the default-regs CALL trampoline, RET, NEXT to bucket 9.
   //    If this ever fails, the game started using the near-tie bucket.
+  const dkhfrag::Diag before = dkhfrag::diag();  // other tests may have run first
   dkhfrag::capture_chain(g_chain.data(), g_start);
   const dkhfrag::Diag& d = dkhfrag::diag();
-  EXPECT_EQ(d.calls, 1u);
-  EXPECT_EQ(d.head_call, 1u) << "jak1 bucket 8 is no longer empty -- revisit s_dk_hfrag";
-  EXPECT_EQ(d.packets, 0u);
+  EXPECT_EQ(d.calls - before.calls, 1u);
+  EXPECT_EQ(d.head_call - before.head_call, 1u) << "jak1 bucket 8 is no longer empty -- revisit s_dk_hfrag";
+  EXPECT_EQ(d.packets - before.packets, 0u);
 
   // 2) No visited jak1 level has hfrag geometry. If this fails, the extractor
   //    changed and the hfrag pass could become real on jak1.
@@ -76,12 +77,12 @@ TEST(HfragReplay, Jak1Bucket8IsEmptyAndNoLevelHasHfrag) {
   strncpy(pc.level_name, "village1", sizeof(pc.level_name) - 1);
   dkhfrag::capture_chain(g_chain.data(), g_start);  // resets the capture state
   dkhfrag::capture_packet(&pc);
-  EXPECT_EQ(dkhfrag::diag().packets, 1u);
+  EXPECT_EQ(dkhfrag::diag().packets - before.packets, 1u);
   dkhfrag::build_frame(nullptr);
   const dkhfrag::Diag& dd = dkhfrag::diag();
-  EXPECT_EQ(dd.no_level, 0u) << "village1 must resolve (it has no hfrag data, not missing)";
-  EXPECT_EQ(dd.bad_data, 1u);
-  EXPECT_EQ(dd.load_fail, 1u);
+  EXPECT_EQ(dd.no_level - before.no_level, 0u) << "village1 must resolve (it has no hfrag data, not missing)";
+  EXPECT_EQ(dd.bad_data - before.bad_data, 1u);
+  EXPECT_EQ(dd.load_fail - before.load_fail, 1u);
   std::printf("dk-hfrag: jak1 bucket 8 empty, no hfrag data in %zu checked levels, "
               "diag wiring ok (bad_data -> load_fail)\n",
               sizeof(kLevels) / sizeof(kLevels[0]));

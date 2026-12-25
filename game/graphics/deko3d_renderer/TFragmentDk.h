@@ -64,6 +64,7 @@ struct DrawCmd {
   float alpha_min = 0.f;
   float aref_second = 0.f;  // AFAIL second draw: alpha_max
   bool afail_second = false;
+  bool no_discard = false;  // FIX 203: the alpha test of the first draw can never fail
   bool depth_test = false;
   uint8_t depth_op = 0;
   bool depth_write = false;
@@ -115,9 +116,13 @@ void set_golden(std::string* out);
 // Switch: after `frames` frames with tfrag data, write <dir>/dk_replay.dma (that frame's
 // DMA chain) and <dir>/dk_replay.golden.txt (that frame's golden). One shot.
 void arm_replay_dump(const char* dir, int frames);
-// AI-assisted: gen-2 (jak2/jak3) occlusion string of the level for this pass (see
-// TFragmentDk.cpp), or nullptr.
+// AI-assisted: this frame's visibility string (128 * 16 bytes, 1 bit per vis id) of the level a tfrag
+// pass draws, or of level `level`. nullptr = nothing sent, draw everything in view.
 const uint8_t* occlusion_string(int pass);
+const uint8_t* occlusion_string_level(int level);
+#if defined(DK_HOST_REPLAY)
+void set_occlusion(bool on);  // tests only
+#endif
 
 // deko3d side (dk_tfrag_record.cpp): record frame_draws() into dkdev::cmd_handle().
 // Signature matches dkdev::set_world_recorder.
