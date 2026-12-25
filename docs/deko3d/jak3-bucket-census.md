@@ -158,6 +158,6 @@ against reality, like jak2's.
   feeds back into this census.
 - **G7 — perf.** 587 buckets, 10 live levels, biggest textures of the trilogy; FIX 63
   GPU-OOM history. Watch `s_persist.used`, `*_fail` counters, and start handheld at 432p
-  (`JAK3_CARRYOVER_FROM_JAK2.md` §6).
+  (`docs/history/JAK3_CARRYOVER_FROM_JAK2.md` §6).
 - **G8 — deploy rule.** NRO + all 274 fr3 together (v44), `Jak 3.fNN.bak` backup first
-  (`JAK3_CARRYOVER_FROM_JAK2.md` §0.2 / §8).
+  (`docs/history/JAK3_CARRYOVER_FROM_JAK2.md` §0.2 / §8).

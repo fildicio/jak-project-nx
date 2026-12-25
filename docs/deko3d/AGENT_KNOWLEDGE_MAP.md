@@ -230,9 +230,9 @@ docker run --rm -v "$PWD:/work" -w /work devkitpro/devkita64:latest \
 | `docs/deko3d/uam-spike/README.md` | 51 | any shader work |
 | `docs/deko3d-ref/` | n/a | any deko3d API use (headers + examples, not committed) |
 | `SWITCH_PORT_SESSION_NOTES.md` | 7.2k | grep for a FIX number or subsystem; never read whole |
-| `PERF_PLAN_NEXT_AGENT.md`, `performance-improvement.md` | 173 / 366 | perf work, measurement method |
-| `STEP7_COMPRESSED_TEXTURES_DESIGN.md` | 247 | BCn / texture upload work |
-| `JAK2_JAK3_ROLLOUT_PLAN.md`, `JAK3_CARRYOVER_FROM_JAK2.md` | 178 / 134 | jak2/jak3 specifics |
+| `docs/history/PERF_PLAN_NEXT_AGENT.md`, `docs/history/performance-improvement.md` | 173 / 366 | perf work, measurement method |
+| `docs/history/STEP7_COMPRESSED_TEXTURES_DESIGN.md` | 247 | BCn / texture upload work |
+| `docs/history/JAK2_JAK3_ROLLOUT_PLAN.md`, `docs/history/JAK3_CARRYOVER_FROM_JAK2.md` | 178 / 134 | jak2/jak3 specifics |
 | `CLINE_HANDOFF.md` | 1.2k | card naming/deploy conventions only; status inside is from 2026-10-03 (older branch), superseded by the plan §0 |
 | `tools/switch/dk_probe/` | n/a | standalone deko3d test NRO (logs to `sdmc:/switch/dk_probe/`) |
 

@@ -4,7 +4,7 @@ This catalog lists every optimisation tried in the Jak 1 Switch port, including 
 
 Sources:
 - `SWITCH_PORT_SESSION_NOTES.md` (FIX numbers)
-- `performance-improvement.md`
+- `docs/history/performance-improvement.md`
 - `DEKO3D_MIGRATION_PLAN.md`
 - `docs/deko3d/qwen-tasks/` (T numbers)
 - `docs/deko3d/DKGL_TODO.md`

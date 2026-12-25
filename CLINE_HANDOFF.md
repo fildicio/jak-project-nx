@@ -4098,3 +4098,27 @@ check-switch jak3 PASS. Both files are needed.
 - **Builds:** jak1 `1d9b734d`, jak2 `dac95e0c`, jak3 `d9523d93`; all three start in Ryujinx, 0 fatals. The dark "JAK II" logo there is also in
   the card's build `8af72703`.
 - HW check: `[net] live log off` in the run log, `prefetch: abandoned` may now appear, no `slot=4294967295`, music/voices fine in jak3.
+- **2026-12-24, card:** FIX 195-200 nros copied (jak1 `1d9b734d`, jak2 `dac95e0c`, jak3 `d9523d93`), backups `*-pre195`. Same files as release
+  v.1.1.8-Beta-deko3D. NOT HW-tested. README steps 3-4 (SD copy, NSP) added; the script's launcher (with launcher_log.txt) is not HW-tested.
+
+### 2026-12-24 (evening) - all-languages Desktop zips refreshed to v.1.1.8 (AI-assisted)
+- User: jak1 with FIX 194-200 "is perfect" on the Switch. jak2/jak3 not reported yet.
+- `~/Desktop/JAk trilogy all languages 2026-12-22`: jak1/2/3.zip = v.1.1.8 nros + all-languages data + `NSP/jakN-4cores.nsp` (nsp/new-id).
+  jak1.nro / jak2.nro / gk.nro (jak3), the names the launchers open. TIT.DGO `a6f3304c` (FIX 194) included. NEVER copy onto the card (EN+IT only).
+- Checked: every file CRC against its source, all three packages start in the emulator (~45 s, 0 fatals).
+
+### 2026-12-24 (evening) - repo clean-up (AI-assisted)
+- Moved: 8 finished plans/briefs from the root to `docs/history/`; `decode_relr.py`, `dump_mod0.py`, `nro2elf.py` to `scripts/switch/debug/`.
+- Deleted (can be made again): `build-switch/`, `build-switch-jak3/sd-card`, `build/Release`, compiler logs, old launchers (`nsp/new-id` = the ones in use).
+- Kept: per-game builds, `build-host`, `out`, `iso_data`, `decompiler_out`, `hw-logs`, `switch-crash-reports`, `nsp/card-backup-20261223`.
+
+## 2026-12-25 - FIX 201: jak2 save picture + jak3 title menu layout (AI-assisted). Emulator-tested, ON THE CARD (backups GAME.CGO.bak-pre201), NOT HW-tested, not committed.
+- **Symptoms:** jak2 Load Game: the 4 tiles of the level picture overlapped, "Game 4" sat on the frame bar. jak3 title menu: panel too tall, hid the ring's bars.
+- **Cause:** `update-video-hacks` (`pckernel.gc`, since a9f1efaee) forced `aspect16x9` every frame, but the console runs with `use-vis? #f`, where
+  all PC menu/HUD code expects `aspect4x3` and does the 16:9 correction itself. Result: corrected twice (tile step 48*0.75=36 instead of 48).
+  The override was not needed for the picture shape (that was J9, the shader pick).
+- **Fix:** force `aspect4x3` there (jak2 + jak3); jak3 `blit-displays.gc` skips the PS2 4:3 bars on a 16:9 screen.
+- **Files to copy:** only GAME.CGO (jak2 `69183d3c`, jak3 `8bf46ee8`). jak2 TSZ.DGO (test zone) was also rebuilt, not needed. No nro/nsp change.
+- Also changes (now as upstream OpenGOAL): jak2 HUD offsets, jak3 title logo a bit larger, jak3 turret/prebot/power-game camera distances. HW check those.
+- `pc-settings.gc` now saves `aspect-state aspect4x3 16 9 #f`: correct, do NOT "fix" it back. Supersedes the settings advice in DKGL_TODO (a).
+- One emulator crash inside Ryujinx's Vulkan code while two emulators ran at once; not seen when run alone.

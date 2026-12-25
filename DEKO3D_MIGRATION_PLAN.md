@@ -2,7 +2,7 @@
 
 **Created:** 2026-10-14, on branch `v1.1-beta-rollback` (v1.1-Beta + credit build).
 **Companion to:** `SWITCH_PORT_SESSION_NOTES.md` (FIX 1–109 evidence log),
-`PERF_PLAN_NEXT_AGENT.md`, `performance-improvement.md`, `JAK2_JAK3_ROLLOUT_PLAN.md`,
+`docs/history/PERF_PLAN_NEXT_AGENT.md`, `docs/history/performance-improvement.md`, `docs/history/JAK2_JAK3_ROLLOUT_PLAN.md`,
 `CLINE_HANDOFF.md`.
 
 **Status: EXECUTING Phase 1 (rev 4, 2026-10-16)** on branch `deko3d-migration` — Gate P0
@@ -18,8 +18,8 @@ stretch goal. GL counts refreshed from `docs/deko3d/gl-inventory.md`.
 
 This document supersedes two older one-line verdicts:
 
-- `PERF_PLAN_NEXT_AGENT.md` "Long term (don't start): native deko3d backend"
-- `JAK2_JAK3_ROLLOUT_PLAN.md` "Not worth it (measured or rejected): deko3d rewrite"
+- `docs/history/PERF_PLAN_NEXT_AGENT.md` "Long term (don't start): native deko3d backend"
+- `docs/history/JAK2_JAK3_ROLLOUT_PLAN.md` "Not worth it (measured or rejected): deko3d rewrite"
 
 Those rejections were **correctly scoped to the loading-stall investigation (FIX 56)**:
 deko3d cannot fix a stall caused by ~200 blocking `sceCdRead` round-trips. FIX 56 itself
@@ -556,7 +556,7 @@ any time; listed here because P2.3 finishes the picture):
   the deko3d NRO); kill-switch + fallback documented in README; the FIX ladder (`.bak`
   rotation) maintained through the transition.
 - Default backend decision (with user): deko3d default + GL fallback file, or GL default
-  one more release. Update `CLINE_HANDOFF.md`, release notes, `PERF_PLAN_NEXT_AGENT.md`
+  one more release. Update `CLINE_HANDOFF.md`, release notes, `docs/history/PERF_PLAN_NEXT_AGENT.md`
   status line.
 - **Gate P7 (ship):** v2.0-Beta with deko3d, three games, both backends bootable.
 

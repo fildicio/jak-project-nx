@@ -23,10 +23,10 @@ cover and icon pictures in `game/switch/`), nor code written by other contributo
 - `cmake/toolchains/Switch.cmake`
 - `common/util/FsLock.h`
 - `common/util/dialogs_switch.cpp`
-- `decode_relr.py`
+- `scripts/switch/debug/decode_relr.py`
 - `decompiler/level_extractor/bcn_encode.cpp`
 - `decompiler/level_extractor/bcn_encode.h`
-- `dump_mod0.py`
+- `scripts/switch/debug/dump_mod0.py`
 - `game/graphics/deko3d_renderer/PipelineTable.h`
 - `game/graphics/deko3d_renderer/dk_gl_census.cpp`
 - `game/graphics/deko3d_renderer/dk_gl_census.h`
@@ -56,7 +56,7 @@ cover and icon pictures in `game/switch/`), nor code written by other contributo
 - `game/switch/safe_stdout.h`
 - `game/switch/thread_plan.h`
 - `goalc/switch_jit_test.cpp`
-- `nro2elf.py`
+- `scripts/switch/debug/nro2elf.py`
 - `run-jak2-mac.command`
 - `scripts/ai/check-bg.sh`
 - `scripts/ai/check-dk.py`
