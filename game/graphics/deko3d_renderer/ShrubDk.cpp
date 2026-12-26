@@ -165,6 +165,13 @@ uint32_t tod_for(const LevelData* ld,
   return e.id;
 }
 
+// This frame's colors are on the GPU, with full vertex alpha.
+bool tod_full(const tfrag3::ShrubTree& tree, const math::Vector<s32, 4>* it) {
+  const auto e = s_tod.find(&tree);
+  return e != s_tod.end() && e->second.valid && !tod_itimes_changed(e->second.itimes, it) &&
+         dkprep::full_vertex_alpha(it);
+}
+
 void tod_evict_unused() {
   for (auto it = s_tod.begin(); it != s_tod.end();) {
     if (s_build - it->second.last_build > 300) {
@@ -317,6 +324,11 @@ void build_frame(Loader* loader) {
         s_frame.dropped += (uint32_t)tree.static_draws.size();
         continue;
       }
+      const u8* marks =  // s_viewport_offset = Jak X
+          s_viewport_offset
+              ? dkprep::usable_marks(ld->dk_prep.shrub_marks, t, tree.static_draws.size(),
+                                     tod_full(tree, cam.itimes))
+              : nullptr;
       const dkprep::ShrubTreeChunks& ic = ld->dk_prep.shrub[t];
       // FIX 191 (AI-assisted, Switch perf): jak1 too. Its shrub packet carries the same camera
       // planes as tie (add-pc-tfrag3-data), which already culls with them. Before, jak1 drew every
@@ -393,6 +405,9 @@ void build_frame(Loader* loader) {
         c.cam = cam_idx;
         c.range = (uint8_t)b;  // §7.2 phase 1: record split tag
         dktf::fill_draw_state(draw.mode, &c);
+        if (marks != nullptr) {
+          dktf::apply_marks(&c, marks[i]);
+        }
         s_frame.draws.push_back(c);
       }
     }

@@ -32,6 +32,7 @@
 #include "common/versions/versions.h"  // game_version_names (per-game flag paths)
 
 #include "game/graphics/deko3d_renderer/EyeDk.h"  // #19: dkeye::eye_tex_id for Merc2
+#include "game/graphics/deko3d_renderer/dk_effect_test.h"
 #include "game/graphics/deko3d_renderer/dk_jakx_bucket_names.h"
 #include "game/graphics/deko3d_renderer/dk_jakx_buckets.h"
 #include "game/graphics/deko3d_renderer/dk_texture_gpu.h"
@@ -83,6 +84,7 @@ extern float g_shadow2_darken_scale;  // Shadow2.cpp (gk_dkgl_darkshadow.txt)
 #include "dksh/dkgl_direct_basic_vert_dksh.h"
 #include "dksh/dkgl_emerc_frag_dksh.h"  // TODO #5: merc envmap shine
 #include "dksh/dkgl_emerc_vert_dksh.h"
+#include "dksh/dkgl_merc2_fast_frag_dksh.h"
 #include "dksh/dkgl_merc2_frag_dksh.h"  // #19: characters (Merc2 normal draws)
 #include "dksh/dkgl_merc2_vert_dksh.h"
 #include "dksh/dkgl_eye_frag_dksh.h"  // #19: eyes (GL EyeRenderer)
@@ -710,6 +712,9 @@ ProgramShaders s_programs[] = {
      dkgl_emerc_frag_dksh_size, {}, {}, false},  // TODO #5: merc envmap shine
     {"merc2", dkgl_merc2_vert_dksh, dkgl_merc2_vert_dksh_size, dkgl_merc2_frag_dksh,
      dkgl_merc2_frag_dksh_size, {}, {}, false},  // #19: characters
+    // merc2 without the alpha test, bound by dkgl_draw.cpp when ignore_alpha is on (Jak X)
+    {"merc2_fast", dkgl_merc2_vert_dksh, dkgl_merc2_vert_dksh_size, dkgl_merc2_fast_frag_dksh,
+     dkgl_merc2_fast_frag_dksh_size, {}, {}, false},
     {"eye", dkgl_eye_vert_dksh, dkgl_eye_vert_dksh_size, dkgl_eye_frag_dksh,
      dkgl_eye_frag_dksh_size, {}, {}, false},  // #19: eyes
     {"tex_anim", dkgl_tex_anim_vert_dksh, dkgl_tex_anim_vert_dksh_size,
@@ -786,6 +791,7 @@ const Jak2Vert kJak2Verts[] = {
      dkgl_direct_basic_textured_vert_jak2_dksh_size},
     {"emerc", dkgl_emerc_vert_jak2_dksh, dkgl_emerc_vert_jak2_dksh_size},
     {"merc2", dkgl_merc2_vert_jak2_dksh, dkgl_merc2_vert_jak2_dksh_size},
+    {"merc2_fast", dkgl_merc2_vert_jak2_dksh, dkgl_merc2_vert_jak2_dksh_size},
     {"glow_depth_copy", dkgl_glow_depth_copy_vert_jak2_dksh,
      dkgl_glow_depth_copy_vert_jak2_dksh_size},  // T126: SCISSOR_HEIGHT 416
     {"glow_draw", dkgl_glow_draw_vert_jak2_dksh, dkgl_glow_draw_vert_jak2_dksh_size},
@@ -841,6 +847,16 @@ const ProgramShaders* find_program(const char* name) {
 // ---- segments ------------------------------------------------------------------------
 // GPU state that the dkgl diff cache never emits: bound once per segment (natives may have
 // changed it in between, and the cache is reset per bucket anyway).
+bool s_blend_enabled = true;  // the enable bit in the color state bound last
+
+void bind_blend_enable(DkCmdBuf cb, bool on) {
+  DkColorState cs;
+  dkColorStateDefaults(&cs);
+  dkColorStateSetBlendEnable(&cs, 0, on);
+  dkCmdBufBindColorState(cb, &cs);
+  s_blend_enabled = on;
+}
+
 void emit_fixed_state(DkCmdBuf cb) {
   const DkGpuAddr data = dkMemBlockGetGpuAddr(dkdev::data_mem());
   dkCmdBufBindImageDescriptorSet(cb, data + dkdev::desc_off() + 0x100, kTexImages);
@@ -855,10 +871,8 @@ void emit_fixed_state(DkCmdBuf cb) {
   dkCmdBufBindRasterizerState(cb, &rs);
   // DkBlendState has no enable bit: dkgl encodes "blend off" as ONE/ZERO, so blending stays
   // enabled for target 0 here (dkgl_draw.cpp header note).
-  DkColorState cs;
-  dkColorStateDefaults(&cs);
-  dkColorStateSetBlendEnable(&cs, 0, true);
-  dkCmdBufBindColorState(cb, &cs);
+  // (Jak X: set_blend really turns it off for those draws.)
+  bind_blend_enable(cb, true);
   DkColorWriteState cw;
   dkColorWriteStateDefaults(&cw);
   dkColorWriteStateSetMask(&cw, 0, s_color_mask);  // T113: keep the diff cache truthful
@@ -881,6 +895,9 @@ void close_segment() {
   if (scissor_used()) {  // never leave a split-screen box on for whoever draws next
     const DkScissor sc = {0, 0, kScissorUnclipped, kScissorUnclipped};
     dkCmdBufSetScissors(s_cb, 0, &sc, 1);
+  }
+  if (!s_blend_enabled) {  // whoever draws next expects it on, as it always was
+    bind_blend_enable(s_cb, true);
   }
   Segment seg;
   seg.list = dkCmdBufFinishList(s_cb);
@@ -911,6 +928,10 @@ class SwitchEmitter final : public Emitter {
   void set_blend(const DkBlendState& st) override {
     if (s_recording) {
       dkCmdBufBindBlendStates(s_cb, 0, &st, 1);
+      const bool on = !dkeffect::g_fast_paths || !blend_is_copy(st);
+      if (g_game_version == GameVersion::JakX && on != s_blend_enabled) {
+        bind_blend_enable(s_cb, on);  // off = the GPU need not read the old pixels back
+      }
     }
   }
   void set_viewport(const DkViewport& vp) override {

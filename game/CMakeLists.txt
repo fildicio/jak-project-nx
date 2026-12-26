@@ -501,6 +501,7 @@ if(NINTENDO_SWITCH)
                     merc2.vert merc2.frag
                     sprite3.vert sprite3.frag sprite3_ez.frag
                     tfrag3_opaque.frag  # FIX 203
+                    shrub_opaque.frag   # Jak X
                     sprite_lowres.vert sprite_lowres_depth.frag sprite_lowres_comp.frag
                     direct.vert direct.frag
                     eye.vert eye.frag
@@ -559,6 +560,7 @@ if(NINTENDO_SWITCH)
                       dkgl/solid_color.vert dkgl/solid_color.frag  # blackout fade
                       dkgl/emerc.vert dkgl/emerc.frag  # TODO #5: merc envmap shine
                       dkgl/merc2.vert dkgl/merc2.frag  # #19: characters via dkgl
+                      dkgl/merc2_fast.frag  # hand-written, see file header
                       dkgl/eye.vert dkgl/eye.frag  # #19: eyes via dkgl
                       dkgl/tex_anim.vert dkgl/tex_anim.frag  # T125: TextureAnimator via dkgl
                       dkgl/tfrag3.vert dkgl/tfrag3.frag  # §7.0 D: tfrag water via dkgl

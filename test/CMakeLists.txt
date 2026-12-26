@@ -39,6 +39,7 @@ add_executable(goalc-test
         ${CMAKE_CURRENT_LIST_DIR}/test_bug_fixes_195_200.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_level_neighbors.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_jakx_loading.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/test_jakx_opaque.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_dk_upload_ring.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_thread_plan.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_dk_shrub_replay.cpp

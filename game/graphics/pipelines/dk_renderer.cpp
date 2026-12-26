@@ -36,6 +36,8 @@
 #include "game/graphics/display.h"
 #include "game/graphics/opengl_renderer/buckets.h"  // §7.2 phase 1: jak2::BucketId splits
 #include "game/graphics/pipelines/dk_device.h"
+#include "game/graphics/deko3d_renderer/dk_effect_test.h"
+#include "game/graphics/deko3d_renderer/dk_jakx_bucket_names.h"
 #include "game/graphics/deko3d_renderer/dk_jakx_buckets.h"
 #include "game/graphics/deko3d_renderer/dk_jakx_split.h"
 #include "game/graphics/deko3d_renderer/dk_texture_gpu.h"  // T24: P2.3 dktexgpu telemetry
@@ -743,6 +745,13 @@ static double s_prof_ms[dkdev::kGpuProfMax];
 static int s_prof_frames = 0;
 static int s_prof_over = 0;  // frames whose whole world pass took > 16.7 ms on the GPU
 
+static dkeffect::Runner s_effect_test;  // Jak X, gk_effecttest.txt
+
+static bool hides_bucket(int b) {
+  return s_effect_test.on && b >= 0 && b < (int)std::size(dkjakx::kBucketNames) &&
+         s_effect_test.hides(dkeffect::part_of_bucket(dkjakx::kBucketNames[b]));
+}
+
 static void prof_unit(int& k, int label) {
   if (s_gpu_prof && k < dkdev::kGpuProfMax - 1) {
     s_prof_label[k] = label;
@@ -834,6 +843,9 @@ void record_gen2_dkgl(const Gen2NativeSplit* splits,
       const Gen2NativeSplit& s = splits[next_split++];
       prof_unit(unit, 10000 + s.module * 100 + s.range);
       dkjakx::record_view() = s.view;
+      if (s_effect_test.hides(dkeffect::part_of_native(s.module))) {
+        continue;
+      }
       switch (s.module) {
         case 0:
           dktf::record_pass(s.range, fb_w, fb_h);
@@ -859,7 +871,9 @@ void record_gen2_dkgl(const Gen2NativeSplit* splits,
     dkgl::record_tex_anim();  // T125: gem composites exist before the sprite bucket samples them
     dkgl::record_distort();   // T127: GL draws the distorter before the sprites (it samples
                               // the frame as it is BEFORE the sprite draws)
-    dksprite::record_world(fb_w, fb_h);
+    if (!s_effect_test.hides(dkeffect::Part::Particles)) {
+      dksprite::record_world(fb_w, fb_h);
+    }
     dkgl::record_glow();  // T126: GL render_jak2/jak3 draws the glow right after the HUD sprites
     sprite_done = true;
   };
@@ -881,7 +895,9 @@ void record_gen2_dkgl(const Gen2NativeSplit* splits,
     }
     flush_natives(b);
     prof_unit(unit, b);
-    dkgl::record_bucket(b);
+    if (!hides_bucket(b)) {
+      dkgl::record_bucket(b);
+    }
   }
   if (!sprite_done) {
     record_sprite();
@@ -1263,6 +1279,12 @@ void dk_loader_start() {
       s_dk_jakx_sprite = access(path, F_OK) != 0;
       if (s_dk_jakx_sprite) {
         setup_lowres_particles();
+      }
+      snprintf(path, sizeof(path), "sdmc:/switch/%s/gk_effecttest.txt",
+               game_version_names[g_game_version]);
+      s_effect_test.on = access(path, F_OK) == 0;
+      if (s_effect_test.on) {
+        switch_run_logf("[dk] effect test ON: parts of the picture disappear in turns");
       }
       dkdev::set_world_recorder(record_jakx_dkgl);
       switch_run_logf("[dk] jakx dkgl world ON (%d buckets, native world %s, gpu profiler %s, "
@@ -1847,6 +1869,11 @@ void DkDisplay::render() {
         m_st.gpu_total += end;
         m_st.gpu_max = std::max(m_st.gpu_max, end);
         m_st.gpu_frames++;
+        const std::string line = s_effect_test.frame(end);
+        if (!line.empty()) {
+          switch_run_logf("%s", line.c_str());
+        }
+        dkeffect::g_fast_paths = !s_effect_test.hides(dkeffect::Part::FastPaths);
       }
       prof_accumulate();
     }

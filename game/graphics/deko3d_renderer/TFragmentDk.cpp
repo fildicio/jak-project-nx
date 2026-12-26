@@ -941,7 +941,9 @@ void build_frame(Loader* loader) {
         c.cam = cam_idx;
         c.range = (uint8_t)b;  // §7.2 phase 1: record split tag
         fill_state(draw.mode, &c);
-        c.no_discard = c.no_discard || (opaque != nullptr && opaque[i] != 0);
+        if (opaque != nullptr) {  // s_viewport_offset = Jak X; the others only skip the alpha test
+          apply_marks(&c, s_viewport_offset ? opaque[i] : (opaque[i] & dkprep::kNeverFails));
+        }
         s_frame.draws.push_back(c);
         if (s_golden) {
           gold("draw pass %d t %zu i %zu tex %d ofs %u n %u strips %d st %d%d%d%d z %d/%u/%d "

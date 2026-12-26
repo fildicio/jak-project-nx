@@ -2,6 +2,7 @@
 // dktf::FrameDraws list (built by TFragmentDk.cpp) into the frame command buffer.
 // Called from dkdev::present_frame (via set_world_recorder) after the colour + depth
 // clear, so it must never touch the cmd buffer's memory or submit anything itself.
+#include "game/graphics/deko3d_renderer/dk_effect_test.h"
 #include "game/graphics/deko3d_renderer/dk_limits.h"
 #include "game/graphics/deko3d_renderer/TFragmentDk.h"
 #include "game/graphics/deko3d_renderer/dk_jakx_split.h"
@@ -23,6 +24,7 @@
 #include "game/graphics/deko3d_renderer/dk_tfrag_ubo.h"
 #include "game/graphics/pipelines/dk_device.h"
 #include "game/graphics/pipelines/dk_device_internal.h"
+#include "game/runtime.h"
 
 // switch_run_logf lives in run_log.h, which cannot be included next to <deko3d.h>.
 void switch_run_logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -44,7 +46,7 @@ struct FragKey {
 // FIX 203: use the shader without alpha test where the test cannot fail. sdmc:/gk_nofastz.txt = off.
 bool fast_depth_enabled() {
   static const bool s_on = access("sdmc:/gk_nofastz.txt", F_OK) != 0;
-  return s_on;
+  return s_on && dkeffect::g_fast_paths;
 }
 
 uint64_t s_frames[3] = {};
@@ -121,10 +123,15 @@ void record_list(const FrameDraws& f, int fb_w, int fb_h, int k, int range = -1,
   // FIX 203: tfrag3 without "discard"; the GPU can then skip hidden pixels before shading them.
   DkShader ofsh;
   const bool have_opaque =
-      k != 1 && fast_depth_enabled() && dkdev::tfrag3_fsh_opaque(&ofsh);
+      fast_depth_enabled() &&
+      (k == 1 ? dkdev::shrub_fsh_opaque(&ofsh) : dkdev::tfrag3_fsh_opaque(&ofsh));
   DkShader const* osh[] = {&vsh, &ofsh};
+  DkShader const* bosh[] = {&bvsh, &ofsh};  // Jak X: envmap base pass, same inputs as tfrag3
+  uint32_t solid_draws = 0;
+  const bool fast_base = have_opaque && have_etie_base && g_game_version == GameVersion::JakX;
   uint32_t fast_draws = 0;
-  int shader_sel = 0;  // bound pair: 0 tfrag3/shrub, 1 etie_base (T97), 2 etie shine, 3 opaque
+  int shader_sel = 0;  // bound pair: 0 tfrag3/shrub, 1 etie_base (T97), 2 etie shine, 3 opaque,
+                       // 4 etie_base opaque
   std::vector<uint64_t> etie_ubo(f.etie.size(), 0);
   dkCmdBufBindImageDescriptorSet(cb, data + dkdev::desc_off() + 0x100, kTexImages);
   if (const uint32_t inv = dktexgpu::desc_invalidate_flags()) {  // FIX 159
@@ -210,7 +217,18 @@ void record_list(const FrameDraws& f, int fb_w, int fb_h, int k, int range = -1,
       ax.filt = c.filt;
       ax.mipmap = true;  // setup_tfrag_shader passes mipmap = true
       uint8_t samp = 0;
-      const dkpipe::PipelineDesc* desc = dkpipe::find_for_draw_mode(ax, &samp);
+      const dkpipe::PipelineDesc* desc = nullptr;
+      if (c.solid && pass == 0 && !no_tex && fast_depth_enabled()) {
+        // Full alpha everywhere: without blending the picture is the same, and the GPU does not
+        // have to read the old pixels back.
+        dkpipe::DrawModeAxes off = ax;
+        off.blend = dkpipe::Blend::Off;
+        desc = dkpipe::find_for_draw_mode(off, &samp);
+        solid_draws += desc != nullptr;
+      }
+      if (desc == nullptr) {
+        desc = dkpipe::find_for_draw_mode(ax, &samp);
+      }
       if (desc == nullptr) {
         s_misses[k]++;
         break;
@@ -231,21 +249,21 @@ void record_list(const FrameDraws& f, int fb_w, int fb_h, int k, int range = -1,
                           ? 2
                           : (c.etie_base >= 0 && have_etie_base &&
                                      (size_t)c.etie_base < f.etie.size()
-                                 ? 1
+                                 ? (fast_base && pass == 0 && c.no_discard ? 4 : 1)
                                  : (have_opaque && pass == 0 && c.no_discard ? 3 : 0));
       if (sel != shader_sel) {
         shader_sel = sel;
         dkCmdBufBindShaders(cb, DkStageFlag_GraphicsMask,
-                            sel == 3 ? osh : sel == 2 ? esh : sel == 1 ? bsh : sh, 2);
+                            sel == 4 ? bosh : sel == 3 ? osh : sel == 2 ? esh : sel == 1 ? bsh : sh, 2);
         // etie_base and opaque read locs 0-2 only (same layout as tfrag3); ETIE reads 0-4.
         if (sel == 2) {
           dkCmdBufBindVtxAttribState(cb, kEtieAttribs, 5);
-        } else {
+        } else if (k != 1) {  // plants have one layout for both shaders
           dkCmdBufBindVtxAttribState(cb, kTfragAttribs, 3);
         }
       }
-      fast_draws += sel == 3;
-      if (sel == 1 || sel == 2) {
+      fast_draws += sel >= 3;
+      if (sel == 1 || sel == 2 || sel == 4) {
         const int8_t ei = sel == 2 ? c.etie : c.etie_base;
         uint64_t& eu = etie_ubo[ei];
         if (eu == 0) {
@@ -285,20 +303,22 @@ void record_list(const FrameDraws& f, int fb_w, int fb_h, int k, int range = -1,
     dkCmdBufSetScissors(cb, 0, &sc, 1);
   }
   // jak2/jak3 record one pass per call: add the passes up, the last one of the frame reports.
-  static uint32_t s_sum_draws[3] = {}, s_sum_fast[3] = {};
+  static uint32_t s_sum_draws[3] = {}, s_sum_fast[3] = {}, s_sum_solid[3] = {};
   s_sum_draws[k] += draws;
   s_sum_fast[k] += fast_draws;
+  s_sum_solid[k] += solid_draws;
   if (stats_tick) {
     draws = std::exchange(s_sum_draws[k], 0);
     fast_draws = std::exchange(s_sum_fast[k], 0);
+    solid_draws = std::exchange(s_sum_solid[k], 0);
     s_draws[k] = draws;
     s_frames[k]++;
     if (s_frames[k] == 1 || s_frames[k] % 600 == 0) {
       switch_run_logf("[dk] %s frame %llu: cams=%u draws=%u alpha=%u wind=%u tris=%u "
-                      "env=%u dropped=%u misses=%u ubo_fail=%u ubo_used=%u KB fastz=%u",
+                      "env=%u dropped=%u misses=%u ubo_fail=%u ubo_used=%u KB fastz=%u noblend=%u",
                       k == 0 ? "tfrag" : k == 1 ? "shrub" : "tie", (unsigned long long)s_frames[k],
                       (unsigned)f.cams.size(), draws, f.alpha_draws, f.wind_draws, f.tris, f.envmap_draws, f.dropped,
-                      s_misses[k], s_ubo_fail[k], ring->used() / 1024, fast_draws);
+                      s_misses[k], s_ubo_fail[k], ring->used() / 1024, fast_draws, solid_draws);
     }
   }
 }

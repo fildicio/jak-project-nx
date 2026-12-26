@@ -13,8 +13,10 @@
 #include <cstdio>
 #include <cstring>
 
+#include "game/graphics/deko3d_renderer/dk_effect_test.h"
 #include "game/graphics/deko3d_renderer/dkgl/dkgl_gl_enums.h"
 #include "game/graphics/deko3d_renderer/dkgl/dkgl_state.h"
+#include "game/runtime.h"
 #include "game/switch/run_log.h"  // #J12: notex probe logs (host-safe no-op off Switch)
 
 namespace dkgl {
@@ -410,6 +412,16 @@ bool read_direct_textured_window(const ProgramUniformTable* t,
   return true;
 }
 
+bool read_frag_int(const ProgramUniformTable* t, const u8* shadow, const char* name, int* out) {
+  for (u32 i = 0; shadow && i < t->frag.count; ++i) {
+    if (t->frag.slots[i].name && std::strcmp(t->frag.slots[i].name, name) == 0) {
+      std::memcpy(out, shadow + t->vert.block_size + t->frag.slots[i].offset, 4);
+      return true;
+    }
+  }
+  return false;
+}
+
 void flush_pending(u32 mode, int first, int count, u32 idx_type, u64 idx_off, bool indexed) {
   Emitter* e = emitter();
   if (!e) {
@@ -482,8 +494,19 @@ void flush_pending(u32 mode, int first, int count, u32 idx_type, u64 idx_off, bo
       }
     }
   }
+  const char* shader = variant ? "direct_basic_textured_fast" : table->program_name;
+  // Jak X: characters and cars with ignore_alpha on never fail the alpha test.
+  if (g_game_version == GameVersion::JakX && dkeffect::g_fast_paths &&
+      std::strcmp(table->program_name, "merc2") == 0) {
+    int ignore_alpha = 0;
+    if (read_frag_int(table, program_uniform_shadow(prog), "ignore_alpha", &ignore_alpha) &&
+        ignore_alpha != 0) {
+      variant = 1;
+      shader = "merc2_fast";
+    }
+  }
   if (!g_cache.valid || g_cache.program != prog || g_cache.program_variant != variant) {
-    e->bind_shaders(prog, variant ? "direct_basic_textured_fast" : table->program_name);
+    e->bind_shaders(prog, shader);
     g_cache.program = prog;
     g_cache.program_variant = variant;
   }

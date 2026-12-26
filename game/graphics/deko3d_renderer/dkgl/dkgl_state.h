@@ -50,6 +50,13 @@ constexpr u32 kMaxUboBindings = 8;  // glBindBufferRange(GL_UNIFORM_BUFFER, inde
 // places every glBindBufferRange offset where deko3d can bind it
 constexpr u32 kUboAlign = 0x100;
 
+// True if this blend writes the new color as it is, so the GPU's blending can be switched off.
+inline bool blend_is_copy(const DkBlendState& b) {
+  return b.colorBlendOp == DkBlendOp_Add && b.alphaBlendOp == DkBlendOp_Add &&
+         b.srcColorBlendFactor == DkBlendFactor_One && b.dstColorBlendFactor == DkBlendFactor_Zero &&
+         b.srcAlphaBlendFactor == DkBlendFactor_One && b.dstAlphaBlendFactor == DkBlendFactor_Zero;
+}
+
 // ---- emitter (implemented on Switch in T107; mocked in host tests) ---------
 struct Emitter {
   virtual ~Emitter() = default;

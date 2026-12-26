@@ -253,51 +253,126 @@ inline int min_texture_alpha(const tfrag3::Texture& tex) {
   return lowest;
 }
 
-// FIX 203: for each draw of a ground tree, 1 = no pixel can fail the alpha test, as long as the time
-// of day keeps full vertex alpha (full_vertex_alpha below). 95% of the ground is like this.
+// FIX 203: colors whose vertex alpha is full in all 8 palettes.
+inline std::vector<u8> full_alpha_colors(const tfrag3::PackedTimeOfDay& colors) {
+  // the interpolation works on whole groups of 4 colors
+  std::vector<u8> full(colors.color_count / 4 * 4, 1);
+  for (u32 c = 0; c < full.size(); c++) {
+    for (u32 palette = 0; palette < 8; palette++) {
+      const size_t at = (size_t)(c / 4) * 128 + palette * 16 + (c % 4) * 4 + 3;
+      full[c] = full[c] && at < colors.data.size() && colors.data[at] >= 128;
+    }
+  }
+  return full;
+}
+
+// What is known about every pixel of a draw, whatever the time of day.
+constexpr u8 kNeverFails = 1;  // no pixel fails the alpha test
+constexpr u8 kSolid = 2;       // alpha is always full: normal blending changes nothing
+
+// All colors used by a draw have full vertex alpha. `idx[begin, end)` are its indices.
+template <typename Vertex>
+inline bool full_vertex_colors(const std::vector<Vertex>& verts,
+                               const std::vector<u32>& idx,
+                               size_t begin,
+                               size_t end,
+                               const std::vector<u8>& full) {
+  bool ok = begin < end && end <= idx.size();
+  for (size_t k = begin; ok && k < end; k++) {
+    if (idx[k] != kRestart) {
+      ok = idx[k] < verts.size() && verts[idx[k]].color_index < full.size() &&
+           full[verts[idx[k]].color_index];
+    }
+  }
+  return ok;
+}
+
+// FIX 203: kNeverFails = no pixel of this draw can fail the alpha test, as long as the time of day keeps full
+// vertex alpha (full_vertex_alpha below). `idx[begin, end)` are the draw's indices.
+template <typename Vertex>
+inline u8 mark_draw(const tfrag3::Level& lev,
+                           const DrawMode& mode,
+                           s64 tex_id,
+                           const std::vector<Vertex>& verts,
+                           const std::vector<u32>& idx,
+                           size_t begin,
+                           size_t end,
+                           const std::vector<u8>& full,
+                           std::vector<int>& tex_alpha) {
+  if (tex_id < 0 || (size_t)tex_id >= lev.textures.size()) {
+    return 0;  // animated textures can change
+  }
+  int& ta = tex_alpha[tex_id];
+  if (ta < 0) {
+    ta = min_texture_alpha(lev.textures[tex_id]);
+  }
+  // tfrag3 and shrub shaders: alpha = 4 * vertex alpha (128) * texture alpha. The margin covers
+  // rounding.
+  u8 out = 0;
+  if (mode.get_at_enable() && mode.get_alpha_test() == DrawMode::AlphaTest::GEQUAL &&
+      4.f * (128.f / 255.f) * (ta / 255.f) >= mode.get_aref() / 127.f + 0.05f) {
+    out |= kNeverFails;
+  }
+  if (ta >= 128) {  // 4 * 128/255 * 128/255 = 1.008, and still 1.0 if the palette rounds to 127
+    out |= kSolid;
+  }
+  return out && full_vertex_colors(verts, idx, begin, end, full) ? out : 0;
+}
+
+// Every draw of a ground tree (95% is opaque) or of the objects of a tie tree.
+template <typename Tree>
+inline std::vector<u8> find_opaque_draws(const tfrag3::Level& lev,
+                                         const Tree& tree,
+                                         const std::vector<tfrag3::StripDraw>& draws,
+                                         std::vector<int>& tex_alpha) {
+  std::vector<u8> out(draws.size(), 0);
+  const std::vector<u8> full = full_alpha_colors(tree.colors);
+  const auto& idx = tree.unpacked.indices;
+  for (size_t i = 0; i < draws.size(); i++) {
+    const size_t end = i + 1 < draws.size()
+                           ? (size_t)draws[i + 1].unpacked.idx_of_first_idx_in_full_buffer
+                           : idx.size();
+    out[i] = mark_draw(lev, draws[i].mode, draws[i].tree_tex_id, tree.unpacked.vertices, idx,
+                            draws[i].unpacked.idx_of_first_idx_in_full_buffer, end, full, tex_alpha);
+  }
+  return out;
+}
+
 inline std::vector<u8> find_opaque_draws(const tfrag3::Level& lev,
                                          const tfrag3::TfragTree& tree,
                                          std::vector<int>& tex_alpha) {
-  std::vector<u8> out(tree.draws.size(), 0);
-  // the interpolation works on whole groups of 4 colors
-  const u32 colors = tree.colors.color_count / 4 * 4;
-  std::vector<u8> full(colors, 1);
-  for (u32 c = 0; c < colors; c++) {
-    for (u32 palette = 0; palette < 8; palette++) {
-      const size_t at = (size_t)(c / 4) * 128 + palette * 16 + (c % 4) * 4 + 3;
-      full[c] = full[c] && at < tree.colors.data.size() && tree.colors.data[at] >= 128;
-    }
-  }
-  const auto& idx = tree.unpacked.indices;
-  const auto& verts = tree.unpacked.vertices;
-  for (size_t i = 0; i < tree.draws.size(); i++) {
-    const auto& d = tree.draws[i];
-    if (!d.mode.get_at_enable() || d.mode.get_alpha_test() != DrawMode::AlphaTest::GEQUAL ||
-        d.tree_tex_id < 0 || (size_t)d.tree_tex_id >= lev.textures.size()) {
-      continue;  // animated textures can change
-    }
-    int& ta = tex_alpha[d.tree_tex_id];
-    if (ta < 0) {
-      ta = min_texture_alpha(lev.textures[d.tree_tex_id]);
-    }
-    // tfrag3 shaders: alpha = 4 * vertex alpha (128) * texture alpha. The margin covers rounding.
-    if (4.f * (128.f / 255.f) * (ta / 255.f) < d.mode.get_aref() / 127.f + 0.05f) {
-      continue;
-    }
-    const size_t begin = d.unpacked.idx_of_first_idx_in_full_buffer;
-    const size_t end = i + 1 < tree.draws.size()
-                           ? (size_t)tree.draws[i + 1].unpacked.idx_of_first_idx_in_full_buffer
-                           : idx.size();
-    bool ok = begin < end && end <= idx.size();
-    for (size_t k = begin; ok && k < end; k++) {
-      if (idx[k] != kRestart) {
-        ok = idx[k] < verts.size() && verts[idx[k]].color_index < colors &&
-             full[verts[idx[k]].color_index];
-      }
-    }
-    out[i] = ok;
+  return find_opaque_draws(lev, tree, tree.draws, tex_alpha);
+}
+
+inline std::vector<u8> find_opaque_draws(const tfrag3::Level& lev,
+                                         const tfrag3::TieTree& tree,
+                                         std::vector<int>& tex_alpha) {
+  return find_opaque_draws(lev, tree, tree.static_draws, tex_alpha);
+}
+
+inline std::vector<u8> find_opaque_draws(const tfrag3::Level& lev,
+                                         const tfrag3::ShrubTree& tree,
+                                         std::vector<int>& tex_alpha) {
+  std::vector<u8> out(tree.static_draws.size(), 0);
+  const std::vector<u8> full = full_alpha_colors(tree.time_of_day_colors);
+  for (size_t i = 0; i < out.size(); i++) {
+    const auto& d = tree.static_draws[i];
+    out[i] = mark_draw(lev, d.mode, d.tree_tex_id, tree.unpacked.vertices, tree.indices,
+                            d.first_index_index, (size_t)d.first_index_index + d.num_indices, full,
+                            tex_alpha);
   }
   return out;
+}
+
+// The marks of one tree if they can be used this frame: made for this tree, and the palette on the
+// GPU is a good one with full strength.
+inline const u8* usable_marks(const std::vector<std::vector<u8>>& trees,
+                              size_t tree,
+                              size_t draws,
+                              bool palette_ok) {
+  return palette_ok && tree < trees.size() && trees[tree].size() == draws && draws
+             ? trees[tree].data()
+             : nullptr;
 }
 
 // The 8 palette weights for alpha (see interp_time_of_day) add up to 64 = full strength.
@@ -314,9 +389,11 @@ struct LevelPrep {
   std::vector<ShrubTreeChunks> shrub;  // per shrub tree
   std::vector<TieFar> tie_far;         // per tie tree, jak1 only
   std::vector<std::vector<u8>> tfrag_opaque[tfrag3::TFRAG_GEOS];  // per ground tree, per draw
+  std::vector<std::vector<u8>> tie_marks[tfrag3::TIE_GEOS];  // same for objects, Jak X only
+  std::vector<std::vector<u8>> shrub_marks;                  // same for plants, Jak X only
 };
 
-inline void build(const tfrag3::Level& lev, bool jak1, LevelPrep& out) {
+inline void build(const tfrag3::Level& lev, bool jak1, LevelPrep& out, bool jakx = false) {
   out.shrub.resize(lev.shrub_trees.size());
   for (size_t i = 0; i < lev.shrub_trees.size(); i++) {
     build_shrub_chunks(lev.shrub_trees[i], out.shrub[i]);
@@ -326,6 +403,18 @@ inline void build(const tfrag3::Level& lev, bool jak1, LevelPrep& out) {
     out.tfrag_opaque[g].clear();
     for (const auto& tree : lev.tfrag_trees[g]) {
       out.tfrag_opaque[g].push_back(find_opaque_draws(lev, tree, tex_alpha));
+    }
+  }
+  if (jakx) {
+    for (int g = 0; g < tfrag3::TIE_GEOS; g++) {
+      out.tie_marks[g].clear();
+      for (const auto& tree : lev.tie_trees[g]) {
+        out.tie_marks[g].push_back(find_opaque_draws(lev, tree, tex_alpha));
+      }
+    }
+    out.shrub_marks.clear();
+    for (const auto& tree : lev.shrub_trees) {
+      out.shrub_marks.push_back(find_opaque_draws(lev, tree, tex_alpha));
     }
   }
   if (jak1) {

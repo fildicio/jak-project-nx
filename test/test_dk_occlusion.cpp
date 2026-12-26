@@ -293,7 +293,10 @@ TEST(DkOpaqueGround, MarkedDrawsNeverFailTheAlphaTest) {
     };
     for (int g = 0; g < tfrag3::TFRAG_GEOS; g++) {
       for (const auto& tree : lev.tfrag_trees[g]) {
-        const auto opaque = dkprep::find_opaque_draws(lev, tree, cache);
+        auto opaque = dkprep::find_opaque_draws(lev, tree, cache);
+        for (u8& o : opaque) {
+          o &= dkprep::kNeverFails;
+        }
         ASSERT_EQ(opaque.size(), tree.draws.size());
         for (int time = 0; time < 9; time++) {
           math::Vector<s32, 4> itimes[4];

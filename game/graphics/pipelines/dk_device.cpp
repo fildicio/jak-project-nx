@@ -63,6 +63,7 @@
 #include "dksh/hfrag_montage_vert_dksh.h"  // T113
 #include "dksh/hfrag_montage_frag_dksh.h"
 #include "dksh/tfrag3_frag_dksh.h"
+#include "dksh/shrub_opaque_frag_dksh.h"
 #include "dksh/tfrag3_opaque_frag_dksh.h"  // FIX 203
 // jak2 screen constants (HEIGHT_SCALE 0.5, SCISSOR_HEIGHT 416), see game/CMakeLists.txt
 #include "dksh/etie_base_vert_jak2_dksh.h"
@@ -264,6 +265,8 @@ bool s_have_shaders = false;
 DkShader s_tfrag3Vsh, s_tfrag3Fsh;
 DkShader s_tfrag3FshOpaque;  // FIX 203
 bool s_have_tfrag3_opaque = false;
+DkShader s_shrubFshOpaque;  // Jak X
+bool s_have_shrub_opaque = false;
 bool s_have_tfrag3 = false;
 DkShader s_shrubVsh, s_shrubFsh;  // T72
 bool s_have_shrub = false;
@@ -522,6 +525,7 @@ void shutdown() {
   s_have_sprite = false; // T79
   s_have_sprite_ez = false;
   s_have_tfrag3_opaque = false;
+  s_have_shrub_opaque = false;
   s_have_sprite_lowres = false;
   s_have_direct = false; // T80
   s_have_eye = false;  // T82
@@ -1056,6 +1060,17 @@ bool init(int fb_width, int fb_height) {
                     &code_off);
     switch_run_logf("[dk] opaque ground shader %s, code used %u of %u B",
                     s_have_tfrag3_opaque ? "ok" : "unavailable", code_off, (unsigned)kCodePool);
+#ifdef SWITCH_GAME_IS_JAKX  // the same for plants
+    memcpy(&oh, shrub_opaque_frag_dksh, sizeof(oh));
+    s_have_shrub_opaque =
+        s_have_shrub &&
+        align_up(code_off, DK_SHADER_CODE_ALIGNMENT) + oh.code_sz +
+                DK_SHADER_CODE_UNUSABLE_SIZE <=
+            kCodePool &&
+        load_shader(&s_shrubFshOpaque, shrub_opaque_frag_dksh, shrub_opaque_frag_dksh_size,
+                    &code_off);
+    switch_run_logf("[dk] opaque plant shader %s", s_have_shrub_opaque ? "ok" : "unavailable");
+#endif
   }
   memset(s_sliceFence, 0, sizeof(s_sliceFence));
   memset(&s_uploadFence, 0, sizeof(s_uploadFence));
@@ -1781,6 +1796,12 @@ bool tfrag3_fsh_opaque(DkShader* out) {  // FIX 203
   return s_have_tfrag3_opaque;
 }
 bool tfrag3_shaders_loaded() { return s_have_tfrag3; }
+bool shrub_fsh_opaque(DkShader* out) {
+  if (s_have_shrub_opaque) {
+    *out = s_shrubFshOpaque;
+  }
+  return s_have_shrub_opaque;
+}
 DkShader shrub_vsh() { return s_shrubVsh; }
 DkShader shrub_fsh() { return s_shrubFsh; }
 bool shrub_shaders_loaded() { return s_have_shrub; }

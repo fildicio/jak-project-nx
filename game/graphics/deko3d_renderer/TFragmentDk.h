@@ -65,6 +65,7 @@ struct DrawCmd {
   float aref_second = 0.f;  // AFAIL second draw: alpha_max
   bool afail_second = false;
   bool no_discard = false;  // FIX 203: the alpha test of the first draw can never fail
+  bool solid = false;  // Jak X: every pixel has full alpha, so normal blending can be off
   bool depth_test = false;
   uint8_t depth_op = 0;
   bool depth_write = false;
@@ -80,6 +81,16 @@ struct DrawCmd {
                       // record_world draws everything; record_pass(range) draws only the
                       // matching draws, so jak2 can record each pass at its GL bucket.
 };
+
+// Use what dkprep found out about a draw (marks: dkprep::kNeverFails / kSolid). Etie base draws with
+// "decal" use another alpha.
+inline void apply_marks(DrawCmd* c, uint8_t marks) {
+  if (c->decal && c->etie_base >= 0) {
+    return;
+  }
+  c->no_discard = c->no_discard || (marks & 1);
+  c->solid = (marks & 2) && c->blend == 1;  // 1 = StdAlpha
+}
 
 struct FrameDraws {
   std::vector<CamParams> cams;

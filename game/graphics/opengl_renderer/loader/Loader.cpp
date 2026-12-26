@@ -1540,7 +1540,8 @@ void Loader::loader_thread() {
       {
         // FIX 193 (AI-assisted): plant chunks and jak1 far scenery, here instead of on the render thread
         Timer prep_timer;
-        dkprep::build(*result, m_game_version == GameVersion::Jak1, dk_prep);
+        dkprep::build(*result, m_game_version == GameVersion::Jak1, dk_prep,
+                      m_game_version == GameVersion::JakX);
         fmt::print("[loader] FIX 193 {} draw prep {:.1f} ms\n", lev, prep_timer.getMs());
       }
 #endif

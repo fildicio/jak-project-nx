@@ -221,6 +221,13 @@ uint32_t tod_for(const LevelData* ld,
   return e.id;
 }
 
+// This frame's colors are on the GPU, with full vertex alpha.
+bool tod_full(const tfrag3::TieTree& tree, const math::Vector<s32, 4>* it) {
+  const auto e = s_tod.find(&tree);
+  return e != s_tod.end() && e->second.valid && !tod_itimes_changed(e->second.itimes, it) &&
+         dkprep::full_vertex_alpha(it);
+}
+
 void tod_evict_unused() {
   for (auto it = s_tod.begin(); it != s_tod.end();) {
     if (s_build - it->second.last_build > 300) {
@@ -535,6 +542,10 @@ void build_frame(Loader* loader) {
       if (tod == 0) {
         continue;
       }
+      const u8* marks =
+          s_jakx ? dkprep::usable_marks(ld->dk_prep.tie_marks[geom], t, tree.static_draws.size(),
+                                        tod_full(tree, cam.itimes))
+                 : nullptr;
       if (vis.size() < tree.bvh.vis_nodes.size()) {
         vis.resize(tree.bvh.vis_nodes.size());
       }
@@ -643,6 +654,9 @@ void build_frame(Loader* loader) {
         }
         c.range = (uint8_t)(s_ranges_per_pass * b + slot);
         dktf::fill_draw_state(draw.mode, &c);
+        if (marks != nullptr && etie < 0) {  // the shine layer has its own shader
+          dktf::apply_marks(&c, marks[i]);
+        }
         s_frame.draws.push_back(c);
         if (etie >= 0) {
           s_frame.envmap_draws++;

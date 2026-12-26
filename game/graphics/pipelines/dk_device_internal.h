@@ -62,6 +62,7 @@ bool tfrag3_shaders_loaded();
 // T72 (AI-assisted): SHRUB shader pair, loaded right after tfrag3 in the same code memblock.
 DkShader shrub_vsh();
 DkShader shrub_fsh();
+bool shrub_fsh_opaque(DkShader* out);  // Jak X: false = not loaded
 bool shrub_shaders_loaded();
 // T77 (AI-assisted): ETIE pair (tie envmap shine), loaded right after shrub.
 DkShader etie_vsh();
