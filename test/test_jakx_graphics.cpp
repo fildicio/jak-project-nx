@@ -10,6 +10,7 @@
 #include "game/graphics/jakx_texture_remap.h"
 #include "game/graphics/opengl_renderer/BucketRenderer.h"
 #include "game/graphics/opengl_renderer/Shader.h"
+#include "game/graphics/opengl_renderer/TextureUploadHandler.h"
 #include "game/graphics/opengl_renderer/buckets.h"
 #include "game/graphics/opengl_renderer/sprite/Sprite3.h"
 #include "game/graphics/opengl_renderer/viewport_math.h"
@@ -196,4 +197,52 @@ TEST(JakXGraphics, VideoDecoderWithoutFFmpeg) {
     GTEST_SKIP() << "built with FFmpeg";
   }
   EXPECT_EQ(open_video_decoder("no-such-file.pss"), nullptr);
+}
+
+// First Switch run: with no animator in the car texture bucket, the animation's end marker (code 13)
+// was read as a car level name (also code 13) and the game stopped.
+namespace {
+struct FakeChain {
+  std::vector<u8> mem;
+  u32 add(DmaTag::Kind kind, u32 qwc, u32 pc_port_code) {
+    const u32 at = mem.size();
+    mem.resize(at + 16 + 16 * qwc);
+    const u64 tag = qwc | ((u64)kind << 28);
+    const u32 vif0 = pc_port_code ? (((u32)VifCode::Kind::PC_PORT << 24) | pc_port_code) : 0;
+    memcpy(&mem[at], &tag, 8);
+    memcpy(&mem[at + 8], &vif0, 4);
+    return at;
+  }
+};
+}  // namespace
+
+TEST(JakXGraphics, SkippedTextureAnimLeavesTheCarLevelName) {
+  FakeChain c;
+  c.add(DmaTag::Kind::CNT, 0, 12);                       // start of the animations
+  c.add(DmaTag::Kind::CNT, 2, 40);                       // some animation
+  c.add(DmaTag::Kind::CNT, 6, 0);                        // its data
+  c.add(DmaTag::Kind::CNT, 0, 13);                       // end marker
+  const u32 level = c.add(DmaTag::Kind::CNT, 2, 13);     // car level name
+  const u32 next_bucket = c.add(DmaTag::Kind::CNT, 0, 0);
+  c.add(DmaTag::Kind::END, 0, 0);
+
+  DmaFollower dma(c.mem.data(), 0);
+  dma.read_and_advance();
+  EXPECT_TRUE(skip_texture_anim_block(dma, next_bucket));
+  EXPECT_EQ(dma.current_tag_offset(), level);
+  EXPECT_EQ(dma.read_and_advance().size_bytes, 32u);
+  EXPECT_EQ(dma.current_tag_offset(), next_bucket);
+}
+
+TEST(JakXGraphics, SkippedTextureAnimStaysInItsBucket) {
+  FakeChain c;
+  c.add(DmaTag::Kind::CNT, 0, 12);
+  c.add(DmaTag::Kind::CNT, 2, 40);  // the end marker is missing
+  const u32 next_bucket = c.add(DmaTag::Kind::CNT, 0, 13);
+  c.add(DmaTag::Kind::END, 0, 0);
+
+  DmaFollower dma(c.mem.data(), 0);
+  dma.read_and_advance();
+  EXPECT_FALSE(skip_texture_anim_block(dma, next_bucket));
+  EXPECT_EQ(dma.current_tag_offset(), next_bucket);
 }

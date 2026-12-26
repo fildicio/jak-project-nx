@@ -7,6 +7,23 @@
 #include "game/graphics/texture/TexturePool.h"
 
 /*!
+ * Jak X (AI-assisted): skip a texture animation block, after its start packet (PC_PORT 12) was read
+ * and up to and including its FINISH_ARRAY (PC_PORT 13). Used when nobody animates here (Switch: the
+ * native walk already ran the animator). The end marker must not be left in the chain, because the
+ * car texture bucket uses the same code 13 for "level name". Never reads past end_offset.
+ * Returns false if the block had no end marker.
+ */
+inline bool skip_texture_anim_block(DmaFollower& dma, u32 end_offset) {
+  while (!dma.ended() && dma.current_tag_offset() != end_offset) {
+    const auto vif0 = dma.read_and_advance().vifcode0();
+    if (vif0.kind == VifCode::Kind::PC_PORT && vif0.immediate == 13) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/*!
  * The TextureUploadHandler receives textures uploads in the DMA chain and updates the TexturePool.
  * The actual textures are preconverted and provided by the loader, so this just updates tables that
  * tell the renderers which OpenGL texture goes with PS2 VRAM addresses.

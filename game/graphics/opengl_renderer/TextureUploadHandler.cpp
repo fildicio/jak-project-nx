@@ -63,6 +63,9 @@ void TextureUploadHandler::render(DmaFollower& dma,
           m_texture_animator->handle_texture_anim_data(dma, (const u8*)render_state->ee_main_memory,
                                                        render_state->texture_pool.get(),
                                                        render_state->frame_idx);
+        } else if (render_state->version == GameVersion::JakX) {
+          skip_texture_anim_block(dma, render_state->next_bucket);
+          continue;
         }
         if (m_direct) {
           m_direct->lookup_textures_again(render_state);
