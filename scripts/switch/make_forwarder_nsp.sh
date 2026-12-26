@@ -50,7 +50,7 @@ for c in d["kernel_capabilities"]:
 json.dump(d, open(out, "w"))
 PY
   local icon="$ROOT/game/switch/gk-cover-$game.jpg"
-  [[ -f "$icon" ]] || icon="$ROOT/game/switch/gk-icon.jpg"  # no jakx box art yet (placeholder)
+  [[ -f "$icon" ]] || icon="$ROOT/game/switch/gk-icon.jpg"
   cp "$icon" "$w/control/icon_AmericanEnglish.dat"
   docker run --rm --memory 2g -v "$w:/w" -e "T=$title" -e "N=$nro" -e "L=${nro%/*}/launcher_log.txt" "$IMAGE" bash -euc '
     cd /w/src

@@ -738,7 +738,7 @@ if(NINTENDO_SWITCH)
     elseif(SWITCH_GAME STREQUAL "jakx")
         # (AI-assisted) no Jak X box art yet: reuse the generic OpenGOAL icon as a placeholder.
         set(GK_NRO_TITLE "Jak X")
-        set(GK_NRO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-icon.jpg")
+        set(GK_NRO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-cover-jakx.jpg")
         set(GK_NRO_ICON_FALLBACK "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-icon.jpg")
     else()
         set(GK_NRO_TITLE "Jak and Daxter")
