@@ -2092,8 +2092,9 @@ class StallLoaderStage : public LoaderStage {
  public:
   StallLoaderStage() : LoaderStage("stall") {}
   bool run(Timer&, LoaderInput& data) override {
-    if (loader_chunks::only_models(*data.lev_data->level)) {
-      return true;  // FIX 207: cars, drivers, characters: nothing to wait for
+    if (g_game_version == GameVersion::JakX &&
+        loader_chunks::only_models(*data.lev_data->level)) {
+      return true;  // FIX 207: cars, drivers: nothing to wait for (Jak 1-3 keep the wait)
     }
     m_count++;
     if (m_count > 10) {
