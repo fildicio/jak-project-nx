@@ -47,6 +47,9 @@ Roles: Claude Opus = architect, reviewer, tester. Sonnet 5.6 = coder. Qwen is no
 - 7c car paint and 8a split-screen done, not on hardware. Off-switch for car paint: `gk_dkgl_nocarpaint.txt`.
   Known gaps in split-screen: no sprite distortion or glow, no low-res particle layer.
   Look first on hardware: are the two halves the right way up (scissor origin), are draws dropped (logs)?
-- Running: 8b movies (`../jak-project-jakx-fmv`, branch `jakx-fmv`).
+- 8b movies done and merged (42f1b9b5e). They play on the Mac; Switch playback is not tested yet.
+  devkitPro's FFmpeg is GPL: settle the licence before any public Jak X package.
+- First card build: NRO md5 dd768a6091ae3081ed014fa420a7d586 in `/switch/jakx`, launcher `jakx-4cores.nsp`.
+- Never seen running anywhere: split-screen (needs a second controller), saving, finishing a race.
 - `ArithmeticTests.Functions` crashes at random on this Mac with the original code too (21 of 25 runs): not a regression.
 - To check later: Jak 3 may draw TIE alpha/water twice (native TieDk and dkgl). Seen in code only, not touched.
