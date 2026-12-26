@@ -1,4 +1,5 @@
 #include "GlowRenderer.h"
+#include "game/runtime.h"
 #include "game/graphics/opengl_renderer/GfxDrawStats.h"
 
 #if defined(__SWITCH__)
@@ -506,6 +507,11 @@ void GlowRenderer::add_sprite_pass_3(const SpriteGlowOutput& data, int sprite_id
   if (GsRegisterAddress(data.adgif.clamp_addr) == GsRegisterAddress::ZBUF_1) {
     GsZbuf x(data.adgif.clamp_data);
     record.draw_mode.set_depth_write_enable(!x.zmsk());
+  } else if (g_game_version == GameVersion::JakX &&
+             GsRegisterAddress(data.adgif.clamp_addr) == GsRegisterAddress::TEST_1) {
+    GsTest x(data.adgif.clamp_data);
+    record.draw_mode.set_depth_write_enable(
+        !(x.alpha_test_enable() && x.alpha_test() == GsTest::AlphaTest::NEVER));
   } else if (GsRegisterAddress(data.adgif.clamp_addr) == GsRegisterAddress::CLAMP_1) {
     u32 val = data.adgif.clamp_data;
     if (!(val == 0b101 || val == 0 || val == 1 || val == 0b100)) {
@@ -529,11 +535,16 @@ void GlowRenderer::add_sprite_pass_3(const SpriteGlowOutput& data, int sprite_id
 /*!
  * Blit the depth buffer from the default rendering buffer to the depth buffer of the probe fbo.
  */
-void GlowRenderer::blit_depth(SharedRenderState* render_state) {
-  if (m_ogl.probe_fbo_w != render_state->render_fb_w ||
-      m_ogl.probe_fbo_h != render_state->render_fb_h) {
-    m_ogl.probe_fbo_w = render_state->render_fb_w;
-    m_ogl.probe_fbo_h = render_state->render_fb_h;
+void GlowRenderer::blit_depth(SharedRenderState* render_state, bool split_viewport) {
+  GLint viewport[4] = {0, 0, 0, 0};
+  if (split_viewport) {
+    glGetIntegerv(GL_VIEWPORT, viewport);
+  }
+  const int fbo_w = split_viewport ? viewport[2] : render_state->render_fb_w;
+  const int fbo_h = split_viewport ? viewport[3] : render_state->render_fb_h;
+  if (m_ogl.probe_fbo_w != fbo_w || m_ogl.probe_fbo_h != fbo_h) {
+    m_ogl.probe_fbo_w = fbo_w;
+    m_ogl.probe_fbo_h = fbo_h;
 
     glBindTexture(GL_TEXTURE_2D, m_ogl.probe_fbo_rgba_tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, m_ogl.probe_fbo_w, m_ogl.probe_fbo_h, 0, GL_RGBA,
@@ -548,6 +559,21 @@ void GlowRenderer::blit_depth(SharedRenderState* render_state) {
 
   glBindFramebuffer(GL_READ_FRAMEBUFFER, render_state->render_fb);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_ogl.probe_fbo);
+
+  if (split_viewport) {
+    glDepthMask(GL_TRUE);
+    glClearDepth(1.0);
+    glClear(GL_DEPTH_BUFFER_BIT);
+    const int x0 = std::max(viewport[0], 0);
+    const int y0 = std::max(viewport[1], 0);
+    const int x1 = std::min(viewport[0] + viewport[2], render_state->render_fb_w);
+    const int y1 = std::min(viewport[1] + viewport[3], render_state->render_fb_h);
+    if (x1 > x0 && y1 > y0) {
+      glBlitFramebuffer(x0, y0, x1, y1, x0 - viewport[0], y0 - viewport[1], x1 - viewport[0],
+                        y1 - viewport[1], GL_DEPTH_BUFFER_BIT, GL_NEAREST);
+    }
+    return;
+  }
 
   glBlitFramebuffer(0,                          // srcX0
                     0,                          // srcY0
@@ -795,7 +821,12 @@ void GlowRenderer::flush(SharedRenderState* render_state, ScopedProfilerNode& pr
 
   // copy depth from framebuffer to a temporary buffer
   // (this is a bit wasteful)
-  blit_depth(render_state);
+  // Jak X split screen: probe only inside the current viewport.
+  const bool split_viewport = render_state->current_viewport >= 0;
+  if (split_viewport) {
+    glDisable(GL_SCISSOR_TEST);
+  }
+  blit_depth(render_state, split_viewport);
 
   if (new_mode) {
     probe_and_copy_new(render_state, prof);
@@ -806,6 +837,9 @@ void GlowRenderer::flush(SharedRenderState* render_state, ScopedProfilerNode& pr
   // downsample probes.
   downsample_chain(render_state, prof, m_next_sprite);
 
+  if (split_viewport) {
+    glEnable(GL_SCISSOR_TEST);
+  }
   draw_sprites(render_state, prof);
 
   m_next_vertex = 0;

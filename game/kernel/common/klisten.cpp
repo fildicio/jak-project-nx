@@ -5,10 +5,12 @@
 
 #include "common/listener_common.h"
 #include "common/log/log.h"
+#include "common/versions/versions.h"
 
 #include "game/kernel/common/kdsnetm.h"
 #include "game/kernel/common/kprint.h"
 #include "game/kernel/common/ksocket.h"
+#include "game/runtime.h"
 
 Ptr<u32> print_column;
 u32 ListenerStatus;
@@ -18,11 +20,56 @@ void klisten_init_globals() {
   ListenerStatus = 0;
 }
 
+namespace {
+/*!
+ * Jak X version of ClearPending: nothing is flushed while debugging without a listener, and
+ * output is sent in one piece.
+ */
+void ClearPendingJakX() {
+  if (!MasterDebug) {
+    if (PrintPending.offset != 0) {
+      auto size = strlen(PrintBufArea.cast<char>().c() + sizeof(ListenerMessageHeader));
+      if (size > 0) {
+        lg::print("{}", PrintBufArea.cast<char>().c() + sizeof(ListenerMessageHeader));
+      }
+      clear_print();
+    }
+  } else if (ListenerStatus) {
+    if (OutputPending.offset != 0) {
+      char* msg = OutputBufArea.cast<char>().c() + sizeof(ListenerMessageHeader);
+      auto size = strlen(msg);
+      SendFromBuffer(msg, (s32)size);
+      clear_output();
+    }
+
+    if (PrintPending.offset != 0) {
+      char* msg = PrintBufArea.cast<char>().c() + sizeof(ListenerMessageHeader);
+      auto size = strlen(msg);
+      while (size > 0) {
+        // sends larger than 64 kB are broken by the GoalProtoBuffer thing, so they are split
+        auto send_size = size;
+        if (send_size > 64000) {
+          send_size = 64000;
+        }
+        SendFromBufferD(2, 0, msg, send_size);
+        size -= send_size;
+        msg += send_size;
+      }
+      clear_print();
+    }
+  }
+}
+}  // namespace
+
 /*!
  * Flush pending messages.  If debugging, will send to compiler, otherwise to stdout.
  * Changed slightly, it will also print to stdout if there's no compiler connected.
  */
 void ClearPending() {
+  if (g_game_version == GameVersion::JakX) {
+    ClearPendingJakX();
+    return;
+  }
   if (!MasterDebug || !ListenerStatus) {
     // if we aren't debugging or connected print the print buffer to stdout.
     if (PrintPending.offset != 0) {

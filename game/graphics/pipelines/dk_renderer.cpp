@@ -2036,6 +2036,9 @@ void dk_set_pmode_alp(float val) {
   s_dk_pmode_alp.store(val, std::memory_order_relaxed);
   dkgl::set_pmode_alp(val);
 }
+// Movie frames are a Jak X feature that deko3d does not draw yet: drop them.
+void dk_send_movie_frame(std::shared_ptr<const VideoFrame>, u32) {}
+void dk_discard_next_chain() {}
 
 }  // namespace
 
@@ -2062,6 +2065,8 @@ const GfxRendererModule gRendererDeko3D = {
     dk_force_reload_level,   // force_reload_level
     dk_force_reload_common,  // force_reload_common
     dk_set_pmode_alp,        // set_pmode_alp
+    dk_send_movie_frame,     // send_movie_frame
+    dk_discard_next_chain,   // discard_next_chain
     GfxPipeline::Deko3D,     // pipeline
     "deko3d (P1 skeleton)"   // name
 };

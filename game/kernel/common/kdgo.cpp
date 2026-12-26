@@ -3,6 +3,7 @@
 #include <cstring>
 
 #include "common/log/log.h"
+#include "common/versions/versions.h"
 
 #include "game/common/dgo_rpc_types.h"
 #include "game/common/loader_rpc_types.h"
@@ -12,6 +13,7 @@
 #include "game/common/str_rpc_types.h"
 #include "game/kernel/common/Ptr.h"
 #include "game/kernel/common/kprint.h"
+#include "game/runtime.h"
 #include "game/sce/sif_ee.h"
 
 #if defined(__SWITCH__)
@@ -24,19 +26,53 @@ static void boot_log_kdgo(const char* msg) {
 }
 #endif
 
-ee::sceSifClientData cd[6];  //! client data for each IOP Remove Procedure Call.
+// Jak 1-3 bind channels 0-5, Jak X binds 1-6.
+constexpr s32 NUMBER_OF_RPC_CHANNELS = 7;
+ee::sceSifClientData
+    cd[NUMBER_OF_RPC_CHANNELS];  //! client data for each IOP Remove Procedure Call.
 u32 sShowStallMsg;           //! setting to show a "stalled on iop" message
 u16 x[8];                    //! stupid temporary for storing a message
 u32 sMsgNum;                 //! Toggle for double buffered message sending.
+
+// Jak X only
+bool IOP_RUNNING_W;
+static bool RPC_Initialized_G;
+
+namespace {
+typedef void EndFunctionType(int idk1, int idk2);
+
+struct RpcCallEndFunctionArg_W {
+  int sema_id;
+  void* callback;
+  int third;
+  int fourth;
+};
+RpcCallEndFunctionArg_W RpcCallEndFunctionArgs_W[NUMBER_OF_RPC_CHANNELS];
+
+int RpcCallEndFunction_W(RpcCallEndFunctionArg_W* arg) {
+  if (arg == nullptr) {
+    return -1;
+  }
+  if (arg->callback) {
+    ((EndFunctionType*)arg->callback)(arg->third, arg->fourth);
+  }
+  // FIXME (upstream): iSignalSema(arg->sema_id)
+  return 0;
+}
+}  // namespace
 
 void kdgo_init_globals() {
   memset(x, 0, sizeof(x));
   memset(cd, 0, sizeof(cd));
   sShowStallMsg = 1;
+  // reset with cd, so a runtime restart can bind again (Jak X refuses a second InitRPC).
+  RPC_Initialized_G = false;
+  IOP_RUNNING_W = false;
 }
 
 /*!
  * Call the given RPC with the given function number and buffers.
+ * In Jak X, the arguments are checked first and errors are written out.
  */
 s32 RpcCall(s32 rpcChannel,
             u32 fno,
@@ -44,9 +80,39 @@ s32 RpcCall(s32 rpcChannel,
             void* sendBuff,
             s32 sendSize,
             void* recvBuff,
-            s32 recvSize) {
-  return sceSifCallRpc(&cd[rpcChannel], fno, async, sendBuff, sendSize, recvBuff, recvSize, nullptr,
-                       nullptr);
+            s32 recvSize,
+            void* callback) {
+  if (g_game_version != GameVersion::JakX) {
+    return sceSifCallRpc(&cd[rpcChannel], fno, async, sendBuff, sendSize, recvBuff, recvSize,
+                         nullptr, nullptr);
+  }
+
+  if (rpcChannel >= NUMBER_OF_RPC_CHANNELS) {
+    MsgErr("dkernel: RpcCall() error; invalid port id %d\n", rpcChannel);
+  } else if ((u32)sendSize >= 0xffff1 || recvSize < 0 || recvSize >= 0xffff1) {
+    MsgErr("dkernel: RpcCall() error; invalid send/receive sizes (ssize=%d rsize=%d)\n",
+           (s32)sendSize, recvSize);
+  } else if (sendSize > 0 && sendBuff == nullptr) {
+    MsgErr("dkernel: RpcCall() error; NULL send buffer (secv=0x%08x ssize=%d)\n", sendBuff,
+           sendSize);
+  } else if (recvSize > 0 && recvBuff == nullptr) {
+    MsgErr("dkernel: RpcCall() error; NULL receive buffer (recv=0x%08x rsize=%d)\n", recvBuff,
+           recvSize);
+  } else if ((uintptr_t)sendBuff & 0xf) {
+    MsgErr("dkernel: RpcCall() error; misaligned send buffer (send=0x%08x ssize=%d)\n", sendBuff,
+           sendSize);
+  } else if ((uintptr_t)recvBuff & 0xf) {
+    MsgErr("dkernel: RpcCall() error; misaligned receive buffer (recv=0x%08x rsize=%d\n", recvBuff,
+           recvSize);
+  } else {
+    // FIXME (upstream): WaitSema(RpcCallEndFunctionArgs_W[rpcChannel].sema_id);
+    RpcCallEndFunctionArgs_W[rpcChannel].callback = callback;
+    RpcCallEndFunctionArgs_W[rpcChannel].fourth = 0;
+    RpcCallEndFunctionArgs_W[rpcChannel].third = 0;
+    return sceSifCallRpc(&cd[rpcChannel], fno, (int)async, sendBuff, sendSize, recvBuff, recvSize,
+                         (void*)RpcCallEndFunction_W, &RpcCallEndFunctionArgs_W[rpcChannel]);
+  }
+  return -1;
 }
 
 namespace {
@@ -82,6 +148,9 @@ u64 RpcCall_wrapper(void* _args) {
  * Check if the given RPC is busy, by channel.
  */
 u32 RpcBusy(s32 channel) {
+  if (g_game_version == GameVersion::JakX && channel >= NUMBER_OF_RPC_CHANNELS) {
+    return 1;
+  }
   return sceSifCheckStatRpc(&cd[channel].rpcd);
 }
 
@@ -90,6 +159,10 @@ u32 RpcBusy(s32 channel) {
  * to wait on the IOP.  Stalling here is bad because it means the rest of the game can't run.
  */
 void RpcSync(s32 channel) {
+  const bool jakx = g_game_version == GameVersion::JakX;
+  if (jakx && channel >= NUMBER_OF_RPC_CHANNELS) {
+    MsgErr("dkernel: RpcSync() error; invalid port id %d\n", channel);
+  }
   if (RpcBusy(channel)) {
 #if defined(__SWITCH__)
     {
@@ -99,7 +172,11 @@ void RpcSync(s32 channel) {
     }
 #endif
     if (sShowStallMsg) {
-      Msg(6, "STALL: [kernel] waiting for IOP on RPC port #%d\n", channel);
+      if (jakx) {
+        Msg(6, "dkernel: RpcSync() warning; port #%d stalled; waiting...\n", channel);
+      } else {
+        Msg(6, "STALL: [kernel] waiting for IOP on RPC port #%d\n", channel);
+      }
     }
     while (RpcBusy(channel)) {
       // an attempt to avoid spamming SIF?
@@ -107,6 +184,9 @@ void RpcSync(s32 channel) {
       while (i < 1000) {
         i++;
       }
+    }
+    if (jakx && sShowStallMsg) {
+      Msg(6, "dkernel: RpcSync(); port #%d acquired\n", channel);
     }
   }
 }
@@ -146,14 +226,34 @@ u32 RpcBind(s32 channel, s32 id) {
 /*!
  * Setup all RPCs
  */
-u32 InitRPC() {
-  if (!RpcBind(PLAYER_RPC_CHANNEL, PLAYER_RPC_ID[g_game_version]) &&
-      !RpcBind(LOADER_RPC_CHANNEL, LOADER_RPC_ID[g_game_version]) &&
-      !RpcBind(RAMDISK_RPC_CHANNEL, RAMDISK_RPC_ID[g_game_version]) &&
-      !RpcBind(DGO_RPC_CHANNEL, DGO_RPC_ID[g_game_version]) &&
-      !RpcBind(STR_RPC_CHANNEL, STR_RPC_ID[g_game_version]) &&
-      !RpcBind(PLAY_RPC_CHANNEL, PLAY_RPC_ID[g_game_version])) {
+s32 InitRPC() {
+  const bool jakx = g_game_version == GameVersion::JakX;
+  if (jakx) {
+    if (RPC_Initialized_G) {
+      MsgErr("dkernel: InitRPC() error; multiple initializations attempted");
+      return -1;
+    }
+    for (auto& arg : RpcCallEndFunctionArgs_W) {
+      arg.sema_id = -1;
+      arg.callback = nullptr;
+      arg.third = 0;
+      arg.fourth = 0;
+    }
+  }
+
+  if (!RpcBind(PLAYER_RPC_CHANNEL[g_game_version], PLAYER_RPC_ID[g_game_version]) &&
+      !RpcBind(LOADER_RPC_CHANNEL[g_game_version], LOADER_RPC_ID[g_game_version]) &&
+      !RpcBind(RAMDISK_RPC_CHANNEL[g_game_version], RAMDISK_RPC_ID[g_game_version]) &&
+      !RpcBind(DGO_RPC_CHANNEL[g_game_version], DGO_RPC_ID[g_game_version]) &&
+      !RpcBind(STR_RPC_CHANNEL[g_game_version], STR_RPC_ID[g_game_version]) &&
+      !RpcBind(PLAY_RPC_CHANNEL[g_game_version], PLAY_RPC_ID[g_game_version])) {
+    if (jakx) {
+      RPC_Initialized_G = true;
+    }
     return 0;
+  }
+  if (jakx) {
+    return -1;
   }
   lg::print("Entering endless loop ... please wait\n");
   for (;;) {
@@ -163,13 +263,23 @@ u32 InitRPC() {
 /*!
  * Send a message to the IOP to stop it.
  */
-void StopIOP() {
+int StopIOP() {
+  if (g_game_version == GameVersion::JakX) {
+    if (Is_RPC_Initialized_G() && IOP_RUNNING_W) {
+      // the real message is not sent in the port.
+      IOP_RUNNING_W = false;
+      lg::print("IOP shut down\n");
+    }
+    return 0;
+  }
+
   x[2] = 0x14;  // todo - this type and message
   //  RpcSync(PLAYER_RPC_CHANNEL);
   //  RpcCall(PLAYER_RPC_CHANNEL, 0, false, x, 0x50, nullptr, 0);
   lg::print("IOP shut down\n");
   //  sceDmaSync(0x10009000, 0, 0);
   lg::print("DMA shut down\n");
+  return 0;
 }
 
 /*!
@@ -216,4 +326,14 @@ void LoadDGOTest() {
 
   sShowStallMsg = lastShowStall;
    */
+}
+
+bool setStallMsg_GW(bool show) {
+  bool old_show = sShowStallMsg;
+  sShowStallMsg = show;
+  return old_show;
+}
+
+bool Is_RPC_Initialized_G() {
+  return RPC_Initialized_G;
 }

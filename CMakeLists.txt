@@ -328,9 +328,6 @@ build_third_party_lib(fmt fmt)
 # build common library
 add_subdirectory(common)
 
-# build decompiler
-add_subdirectory(decompiler)
-
 # cubeb - audio
 build_third_party_lib(cubeb cubeb)
 
@@ -367,6 +364,12 @@ if(NOT NINTENDO_SWITCH)
     build_third_party_lib(imgui imgui)
 endif()
 
+# movie playback (FFmpeg). Optional: game/CMakeLists.txt only uses it if the target exists.
+# Not on Switch yet, and skipped while third-party/ffmpeg is not in the tree.
+if(NOT NINTENDO_SWITCH AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/third-party/ffmpeg/CMakeLists.txt")
+    add_subdirectory(third-party/ffmpeg)
+endif()
+
 # build the game code in C++
 add_subdirectory(game)
 
@@ -377,6 +380,9 @@ add_subdirectory(goalc)
 if(NOT NINTENDO_SWITCH)
     add_subdirectory(tools)
 endif()
+
+# build decompiler
+add_subdirectory(decompiler)
 
 # build the gtest libraries
 if(WIN32)

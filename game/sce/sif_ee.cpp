@@ -13,6 +13,7 @@
 #include "game/switch/boot_log.h"
 #include "game/switch/run_log.h"
 #endif
+#include "common/versions/versions.h"
 
 #include "game/runtime.h"
 #include "game/system/iop_thread.h"
@@ -58,7 +59,8 @@ void sceFsReset() {}
 
 int sceSifLoadModule(const char* name, int arg_size, const char* args) {
   if (!strcmp(name, "cdrom0:\\\\DRIVERS\\\\OVERLORD.IRX;1") ||
-      !strcmp(name, "host0:binee/overlord.irx") || !strcmp(name, "host0:bin/overlord.irx")) {
+      !strcmp(name, "host0:binee/overlord.irx") || !strcmp(name, "host0:bin/overlord.irx") ||
+      !(strcmp(name, "host0:bin/overlord2.irx"))) {
     const char* src = args;
     char* dst = iop->overlord_arg_data;
     int cnt;
@@ -93,8 +95,11 @@ s32 sceSifCallRpc(sceSifClientData* bd,
                   s32 rsize,
                   void* end_func,
                   void* end_para) {
-  ASSERT(!end_func);
-  ASSERT(!end_para);
+  // Jak X passes an end function to sceSifCallRpc. It is never called (same as upstream).
+  if (g_game_version != GameVersion::JakX) {
+    ASSERT(!end_func);
+    ASSERT(!end_para);
+  }
   ASSERT(mode == 1);  // async
   iop->kernel.sif_rpc(bd->rpcd.id, fno, mode, send, ssize, recv, rsize);
   iop->signal_run_iop();

@@ -45,6 +45,16 @@ struct TextureDB {
   static constexpr int kPlaceholderWhiteTexturePage = INT16_MAX;
   static constexpr int kPlaceholderWhiteTextureId = 0;
 
+  // Jak X only: texture id 0 in tfrag/shrub means "untextured" and is drawn with the white
+  // placeholder. Off for the other games, whose levels use id 0 as a normal texture lookup.
+  bool zero_id_is_untextured = false;
+  u32 remap_untextured(u32 combo_id) const {
+    if (zero_id_is_untextured && combo_id == 0) {
+      return (((u32)kPlaceholderWhiteTexturePage) << 16) | kPlaceholderWhiteTextureId;
+    }
+    return combo_id;
+  }
+
   void add_texture(u32 tpage,
                    u32 texid,
                    const std::vector<u32>& data,

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <functional>
 #include <memory>
 #include <string>
 
@@ -18,12 +19,41 @@ struct LevelVis {
   u8 data[2048];
 };
 
+/*!
+ * Occlusion visibility for each viewport. Jak X split screen has one set per viewport, the other
+ * games only ever use the first one. occlusion_vis always points into this object, also after a
+ * copy.
+ */
+struct ViewportOcclusionVis {
+  static constexpr int MAX_VIEWPORTS = 2;
+  // limit is arbitrary so let's go ham in case we want more levels in the future
+  static constexpr int MAX_LEVELS = 32;
+  LevelVis viewport_occlusion_vis[MAX_VIEWPORTS][MAX_LEVELS];
+  LevelVis* occlusion_vis = viewport_occlusion_vis[0];
+
+  ViewportOcclusionVis() = default;
+  ViewportOcclusionVis(const ViewportOcclusionVis& other) { *this = other; }
+  ViewportOcclusionVis& operator=(const ViewportOcclusionVis& other) {
+    if (this != &other) {
+      for (int vp = 0; vp < MAX_VIEWPORTS; vp++) {
+        for (int i = 0; i < MAX_LEVELS; i++) {
+          viewport_occlusion_vis[vp][i] = other.viewport_occlusion_vis[vp][i];
+        }
+        if (other.occlusion_vis == other.viewport_occlusion_vis[vp]) {
+          occlusion_vis = viewport_occlusion_vis[vp];
+        }
+      }
+    }
+    return *this;
+  }
+};
+
 class EyeRenderer;
 /*!
  * The main renderer will contain a single SharedRenderState that's passed to all bucket renderers.
  * This allows bucket renders to share textures and shaders.
  */
-struct SharedRenderState {
+struct SharedRenderState : public ViewportOcclusionVis {
   explicit SharedRenderState(std::shared_ptr<TexturePool> _texture_pool,
                              std::shared_ptr<Loader> _loader,
                              GameVersion _version)
@@ -48,8 +78,12 @@ struct SharedRenderState {
   void reset();
   bool has_pc_data = false;
 
-  // limit is arbitrary so let's go ham in case we want more levels in the future
-  LevelVis occlusion_vis[32];
+  // switches the vis, camera and draw region to a viewport, -1 for the whole screen
+  std::function<void(int)> select_viewport;
+  int current_viewport = -1;
+  int num_viewports = 1;
+  int viewport_height = 0;
+  int game_screen_height = 0;
 
   math::Vector4f camera_planes[4];
 

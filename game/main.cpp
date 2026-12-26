@@ -193,7 +193,7 @@ int main(int argc, char** argv) {
   app.add_flag("--version", show_version, "Display the built revision");
   app.add_option("-g,--game", game_name, "The game name: 'jak1' or 'jak2'");
   app.add_flag("-v,--verbose", verbose_logging, "Enable verbose logging on stdout");
-  app.add_flag(
+  app.add_option(
       "--port", port_number,
       "Specify port number for listener connection (default is 8112 for Jak 1 and 8113 for Jak 2)");
   app.add_flag("--no-avx2", disable_avx2, "Disable AVX2 for testing");
@@ -350,6 +350,7 @@ int main(int argc, char** argv) {
   }
 
   bool force_debug_next_time = false;
+  bool force_retail_next_time = false;  // Jak X
   // always start with an empty arg, as internally kmachine starts at `1` not `0`
   std::vector<const char*> arg_ptrs = {""};
   for (auto& str : game_args) {
@@ -367,6 +368,16 @@ int main(int argc, char** argv) {
       arg_ptrs = {""};  // see above for rationale
       for (auto& str : game_args) {
         arg_ptrs.push_back(str.data());
+      }
+    }
+
+    if (force_retail_next_time) {
+      force_retail_next_time = false;
+      arg_ptrs = {""};  // see above for rationale
+      for (auto& str : game_args) {
+        if (str != "-debug") {
+          arg_ptrs.push_back(str.data());
+        }
       }
     }
 
@@ -446,6 +457,9 @@ int main(int argc, char** argv) {
           break;
         case RuntimeExitStatus::RESTART_IN_DEBUG:
           force_debug_next_time = true;
+          break;
+        case RuntimeExitStatus::RESTART_IN_RETAIL:
+          force_retail_next_time = true;
           break;
       }
     } catch (std::exception& ex) {

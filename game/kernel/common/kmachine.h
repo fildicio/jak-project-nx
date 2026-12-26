@@ -1,6 +1,9 @@
 #pragma once
 
+#include <cstddef>
+
 #include "common/common_types.h"
+#include "common/versions/versions.h"
 
 #include "game/graphics/gfx.h"
 #include "game/kernel/common/kscheme.h"
@@ -24,6 +27,13 @@ extern u32 reboot_iop;  // renamed to reboot_iop to avoid conflict
 
 extern const char* init_types[];
 extern u32 vblank_interrupt_handler;
+
+extern bool cd_S_INITIALIZE_CD_W;  // new in Jak X
+
+/*!
+ * Number of bytes of a splash screen file that are really used.
+ */
+size_t splash_data_size(GameVersion version, size_t file_size);
 
 void kmachine_init_globals_common();
 
@@ -51,7 +61,7 @@ s32 kread(u64 fs, u64 buffer, s32 size);
 s32 kwrite(u64 fs, u64 buffer, s32 size);
 s32 kmkdir(u64 name);
 u64 kclose(u64 fs);
-void dma_to_iop();
+bool dma_to_iop(void* src_G, int size_G, void* dest_G);
 u64 DecodeLanguage();
 u64 DecodeAspect();
 u64 DecodeVolume();

@@ -38,7 +38,8 @@ class Loader {
   // frame rate to protect and the loader budget is raised a lot.
   void set_blackout(bool blackout) { m_blackout = blackout; }
   const LevelData* get_tfrag3_level(const std::string& level_name);
-  std::optional<MercRef> get_merc_model(const char* model_name);
+  // level_name (Jak X only): prefer the model from this level if several levels have it.
+  std::optional<MercRef> get_merc_model(const char* model_name, const char* level_name = nullptr);
   const tfrag3::Level& load_common(TexturePool& tex_pool, const std::string& name);
   void set_want_levels(const std::vector<std::string>& levels);
   void set_active_levels(const std::vector<std::string>& levels);

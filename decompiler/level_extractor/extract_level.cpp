@@ -39,7 +39,13 @@ bool sky_texture(const tfrag3::Texture& tex) {
 // FIX 74: process-wide enable, set once from the config before the extraction
 // threads start (plain bool is fine - written before any reader exists).
 bool g_bcn_enabled = true;
+// Jak X only: keep "-dest" textures in RGBA, the car texture renderer draws into them.
+bool g_bcn_keep_render_targets = false;
 }  // namespace
+
+void set_bcn_keep_render_targets(bool keep) {
+  g_bcn_keep_render_targets = keep;
+}
 
 void set_bcn_compression_enabled(bool enabled) {
   g_bcn_enabled = enabled;
@@ -58,6 +64,9 @@ void apply_bcn_compression(tfrag3::Texture* tex, bool enabled) {
   // here, tfrag/tie/shrub in extract_tfrag, merc in extract_merc) funnels
   // through this one function.
   if (!enabled || tex->format != tfrag3::TEXTURE_FMT_RGBA || sky_texture(*tex)) {
+    return;
+  }
+  if (g_bcn_keep_render_targets && tex->debug_name.ends_with("-dest")) {
     return;
   }
   bcn::EncodedTexture enc;
@@ -511,6 +520,7 @@ void extract_all_levels(const ObjectFileDB& db,
                         const fs::path& output_path) {
   // FIX 74: one switch for every texture builder below (before threads start).
   set_bcn_compression_enabled(config.bcn_textures);
+  set_bcn_keep_render_targets(config.game_version == GameVersion::JakX);
   extract_common(db, tex_db, common_name, output_path, config);
   auto entities_dir = file_util::get_jak_project_dir() / "decompiler_out" /
                       game_version_names[config.game_version] / "entities";

@@ -70,6 +70,8 @@ tfrag3::Texture make_texture(u32 id, const TextureDB& tex_db, bool pool_load, bo
 // builders (extract_tfrag, extract_merc) then use apply_bcn_compression with
 // bcn_compression_enabled(). Sky textures are never compressed (CPU-blended).
 void set_bcn_compression_enabled(bool enabled);
+// Jak X only: textures named "*-dest" are render targets and are left in RGBA.
+void set_bcn_keep_render_targets(bool keep);
 bool bcn_compression_enabled();
 void apply_bcn_compression(tfrag3::Texture* tex, bool enabled);
 std::vector<level_tools::TextureRemap> extract_tex_remap(const ObjectFileDB& db,

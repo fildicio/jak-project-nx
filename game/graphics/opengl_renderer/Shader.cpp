@@ -191,8 +191,8 @@ ShaderLibrary::ShaderLibrary(GameVersion version) {
   at(ShaderId::SHADOW) = {"shadow", version};
   at(ShaderId::COLLISION) = {"collision", version};
   at(ShaderId::MERC2) = {"merc2", version};
-  at(ShaderId::SPRITE_DISTORT) = {"sprite_distort", version};
-  at(ShaderId::SPRITE_DISTORT_INSTANCED) = {"sprite_distort_instanced", version};
+  at(ShaderId::SPRITE_DISTORT) = {shader_name_for_version(ShaderId::SPRITE_DISTORT, version), version};
+  at(ShaderId::SPRITE_DISTORT_INSTANCED) = {shader_name_for_version(ShaderId::SPRITE_DISTORT_INSTANCED, version), version};
   at(ShaderId::POST_PROCESSING) = {"post_processing", version};
   at(ShaderId::POST_PROCESSING_FSR) = {"post_processing_fsr", version};
   at(ShaderId::DEPTH_CUE) = {"depth_cue", version};
@@ -205,7 +205,7 @@ ShaderLibrary::ShaderLibrary(GameVersion version) {
   at(ShaderId::ETIE_BASE) = {"etie_base", version};
   at(ShaderId::ETIE) = {"etie", version};
   at(ShaderId::SHADOW2) = {"shadow2", version};
-  at(ShaderId::TEX_ANIM) = {"tex_anim", version};
+  at(ShaderId::TEX_ANIM) = {shader_name_for_version(ShaderId::TEX_ANIM, version), version};
   at(ShaderId::GLOW_DEPTH_COPY) = {"glow_depth_copy", version};
   at(ShaderId::GLOW_PROBE_ON_GRID) = {"glow_probe_on_grid", version};
   at(ShaderId::HFRAG) = {"hfrag", version};
@@ -216,8 +216,16 @@ ShaderLibrary::ShaderLibrary(GameVersion version) {
   at(ShaderId::SLOW_TIME) = {"slow_time", version};
   at(ShaderId::OCEAN_ENVMAP) = {"ocean_envmap", version};
   at(ShaderId::OCEAN_ENVMAP_HAZE) = {"ocean_envmap_haze", version};
+  if (version == GameVersion::JakX) {
+    at(ShaderId::CAR_TEXTURE_LAYER) = {"car_texture_layer", version};
+    at(ShaderId::MOTION_BLUR) = {"motion_blur", version};
+    at(ShaderId::MOVIE_YUV) = {"movie_yuv", version};
+  }
 
-  for (auto& shader : m_shaders) {
-    ASSERT_MSG(shader.okay(), "error compiling shader");
+  for (size_t i = 0; i < (size_t)ShaderId::MAX_SHADERS; i++) {
+    if (version != GameVersion::JakX && shader_is_jakx_only((ShaderId)i)) {
+      continue;
+    }
+    ASSERT_MSG(m_shaders[i].okay(), "error compiling shader");
   }
 }

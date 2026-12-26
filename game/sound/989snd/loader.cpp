@@ -444,6 +444,8 @@ std::unique_ptr<SoundBank> Loader::ParseBank(std::span<u8> bank) {
 // touches mBanks, so Player::LoadBank runs it under mTickLock.
 BankHandle Loader::AddBank(std::unique_ptr<SoundBank> bank) {
   BankHandle raw = bank.get();
+  // Jak X: a BRANCH grain without a sound id looks the sound up by name in another bank.
+  bank->m_loader = this;
   mBanks.emplace_back(std::move(bank));
   return raw;
 }

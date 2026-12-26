@@ -9,6 +9,7 @@
 #include "game/graphics/gfx.h"
 #include "game/graphics/screenshot.h"
 #include "game/overlord/jak3/dma.h"
+#include "game/runtime.h"
 #include "game/system/hid/sdl_util.h"
 
 #include "fmt/format.h"
@@ -114,6 +115,9 @@ void OpenGlDebugGui::draw(const DmaStats& dma_stats) {
       ImGui::MenuItem("Overlord", nullptr, &m_draw_overlord);
       if (ImGui::MenuItem("Reboot In Debug Mode!")) {
         want_reboot_in_debug = true;
+      }
+      if (g_game_version == GameVersion::JakX && ImGui::MenuItem("Reboot In Retail Mode!")) {
+        want_reboot_in_retail = true;
       }
       ImGui::EndMenu();
     }

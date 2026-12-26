@@ -91,8 +91,33 @@ enum class ShaderId {
   OCEAN_ENVMAP_HAZE = 44,
   // FIX 73 (Switch, FSR): EASU variant of the final post-processing blit (AI-assisted)
   POST_PROCESSING_FSR = 45,
+  // Jak X only, not loaded for the other games.
+  CAR_TEXTURE_LAYER = 46,
+  MOTION_BLUR = 47,
+  MOVIE_YUV = 48,
   MAX_SHADERS
 };
+
+constexpr bool shader_is_jakx_only(ShaderId id) {
+  return id == ShaderId::CAR_TEXTURE_LAYER || id == ShaderId::MOTION_BLUR ||
+         id == ShaderId::MOVIE_YUV;
+}
+
+// Programs that need a different source for Jak X. The variants are separate files, so the other
+// games compile exactly the same source as before.
+inline const char* shader_name_for_version(ShaderId id, GameVersion version) {
+  const bool jakx = version == GameVersion::JakX;
+  switch (id) {
+    case ShaderId::SPRITE_DISTORT:
+      return jakx ? "sprite_distort_jakx" : "sprite_distort";
+    case ShaderId::SPRITE_DISTORT_INSTANCED:
+      return jakx ? "sprite_distort_instanced_jakx" : "sprite_distort_instanced";
+    case ShaderId::TEX_ANIM:
+      return jakx ? "tex_anim_jakx" : "tex_anim";
+    default:
+      return nullptr;
+  }
+}
 
 class ShaderLibrary {
  public:
