@@ -110,6 +110,22 @@ You can now start the game from hbmenu with full memory (hold **R** while openin
 
 ---
 
+### Jak X: Combat Racing (Beta)
+
+Jak X lives in the `jakx-port` branch: use the source archive of the Jak X release (not the one for Jak 1-3) for Step 1, and the USA v2.00 disc. The steps are the same:
+
+```bash
+# Step 2 (Windows: .\extractor.exe, same options)
+./extractor "./jakx.iso" --extract --decompile --compile --game jakx --instruction-set arm64 --proj-path "."
+# Step 3
+mkdir -p build-switch-jakx/game && cp jakx.nro build-switch-jakx/game/gk.nro
+GAME=jakx ./scripts/package-switch.sh build-switch-jakx iso_data/jakx build-switch-jakx/sd-card
+```
+
+It needs about 6 GB on the SD card, in `sdmc:/switch/jakx/`. The home-screen icon of Step 4 is made with `scripts/switch/make_forwarder_nsp.sh nsp jakx` (title ID `05E1C7A9F0B2A000`) and starts `sdmc:/switch/jakx/gk.nro`. Online play is not available.
+
+---
+
 ### Step 4 (optional): Home-Screen Icons (NSP) with the 4th CPU Core
 
 The NSP is only a small launcher: it starts the `.nro` on your SD card. It contains no game data and no keys, and game updates do not need a new NSP. Games started this way may use the 4th CPU core, which the port uses to load areas in the background. A game started from hbmenu can only use that core if the title you opened allows it.

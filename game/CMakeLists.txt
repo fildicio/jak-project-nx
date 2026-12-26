@@ -667,10 +667,19 @@ if (TARGET ffmpeg)
     target_compile_definitions(runtime PRIVATE OPENGOAL_FFMPEG)
     target_link_libraries(runtime ffmpeg)
 elseif (NINTENDO_SWITCH AND SWITCH_GAME STREQUAL "jakx")
-    # Jak X movies: devkitPro's static FFmpeg (switch-ffmpeg). Only Jak X links it.
+    # Jak X movies: a static FFmpeg. Only Jak X links it.
     target_sources(runtime PRIVATE graphics/video/FFmpegVideoDecoder.cpp)
     target_compile_definitions(runtime PRIVATE OPENGOAL_FFMPEG)
-    target_link_libraries(runtime avformat avcodec swresample avutil dav1d bz2 z m nx)  # nx last: FFmpeg needs it
+    set(SWITCH_FFMPEG "${CMAKE_SOURCE_DIR}/build-deps/ffmpeg-switch")
+    if (EXISTS "${SWITCH_FFMPEG}/lib/libavcodec.a")
+        target_include_directories(runtime BEFORE PRIVATE "${SWITCH_FFMPEG}/include")
+        target_link_libraries(runtime "${SWITCH_FFMPEG}/lib/libavformat.a" "${SWITCH_FFMPEG}/lib/libavcodec.a"
+                "${SWITCH_FFMPEG}/lib/libavutil.a" m nx)  # nx last: FFmpeg needs it
+    else ()
+        message(WARNING "Jak X links devkitPro's GPL FFmpeg: do not publish this NRO. "
+                "Run scripts/switch/build-ffmpeg-lgpl.sh first.")
+        target_link_libraries(runtime avformat avcodec swresample avutil dav1d bz2 z m nx)
+    endif ()
     # FFmpeg's seed reads pmccntr_el0, which faults on Horizon: FFmpegVideoDecoder.cpp replaces it
     target_link_options(runtime INTERFACE "-Wl,--wrap=av_get_random_seed")
 endif ()

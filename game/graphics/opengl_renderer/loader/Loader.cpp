@@ -1084,6 +1084,11 @@ void Loader::update_frame_budget() {
       mode = "pf-track";
     }
   }
+  if (m_game_version == GameVersion::JakX && game_pending > 0 &&
+      track_parts::in_menus(m_desired_levels)) {
+    want = {14.f, 4 * 1024 * 1024, 4096};  // the player waits for the race: a short load is better
+    mode = "catchup-menu";
+  }
 #endif
   // FIX 52 (AI-assisted): the `|| want.tex_bytes != ...` clause is load-bearing. This
   // block only publishes `want` to the stages when the mode NAME changes, and the FIX 52
@@ -1138,6 +1143,9 @@ void Loader::update_frame_budget() {
     }
   } else if (m_frame_gap_ema_ms > 45.0) {
     dispatch_cap = 2;
+  }
+  if (std::strcmp(mode, "catchup-menu") == 0) {
+    dispatch_cap = 40;
   }
   g_loader_budget.dispatch_cap = dispatch_cap;
   // FIX 95: clamp the gameplay streaming line to this frame's measured free time.

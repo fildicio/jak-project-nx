@@ -679,7 +679,11 @@
           )
       (title-screen-change "dolby-screen" gp-0 (the-as string #f) -1 #t #f)
       )
-    (suspend-for (seconds 5)
+    ;; og:preserve-this start or triangle skips the wait
+    (let ((start-time (current-time)))
+      (until (or (time-elapsed? start-time (seconds 5)) (cpad-pressed? 0 start triangle))
+        (suspend)
+        )
       )
     )
   :post (-> (method-of-type title-control startup) post)

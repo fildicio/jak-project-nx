@@ -92,7 +92,11 @@ struct FrameTiming {
 //! Marks kGpuProfBase.. are the opt-in per-bucket profiler (gk_gpuprof.txt, AI-assisted);
 //! only the marks a frame actually wrote are read back.
 constexpr int kGpuProfBase = 16;
+#ifdef SWITCH_GAME_IS_JAKX
+constexpr int kGpuProfMax = 700;  // Jak X has about 590 units: with 500 the last ones were added up
+#else
 constexpr int kGpuProfMax = 500;  // marks available to the profiler (units + 1 end mark)
+#endif
 constexpr int kGpuMarks = kGpuProfBase + kGpuProfMax + 1;
 void gpu_mark(int i);
 double gpu_mark_ms(int i);

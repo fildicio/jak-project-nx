@@ -12,6 +12,7 @@
 #include "game/kernel/common/kmemcard.h"
 #include "game/kernel/jakx/kmemcard.h"
 #include "game/runtime.h"
+#include "game/graphics/opengl_renderer/car_paint_cache.h"
 #include "gtest/gtest.h"
 
 TEST(JakXLoading, EveryCarPanelKeepsItsOwnPaint) {
@@ -176,4 +177,31 @@ TEST(JakXLoading, MotionBlurKeepsTheGamesWeights) {
   }
   EXPECT_EQ(found, 8);
   EXPECT_NEAR(sum, 1.0, 1e-9);
+}
+
+TEST(JakXCarPaint, PaintsOnlyWhatChanged) {
+  CarPaintCache cache;
+  int painted = 0;
+  for (u64 frame = 1; frame <= 300; frame++) {  // 6 cars, nothing changes
+    for (u32 car = 10; car < 16; car++) {
+      painted += cache.needs_paint(car, {1, 2, car}, frame);
+    }
+  }
+  EXPECT_GE(painted, 6 * 10);  // the first time and the refreshes
+  EXPECT_LE(painted, 6 * 12);
+  // a new color shows at once, whatever the frame
+  for (u64 frame = 301; frame < 340; frame++) {
+    EXPECT_TRUE(cache.needs_paint(10, {1, 2, frame}, frame));
+  }
+  // another car in the same texture (reloaded level) too
+  cache.needs_paint(11, {1, 2, 11}, 341);
+  EXPECT_TRUE(cache.needs_paint(11, {2, 2, 11}, 342));
+  // a car that was away for a while is painted again
+  EXPECT_TRUE(cache.needs_paint(11, {2, 2, 11}, 900));
+}
+
+TEST(JakXLoading, FastLoadsOnlyInTheMenus) {
+  EXPECT_TRUE(track_parts::in_menus({"jaklev", "menu2", "spargusa"}));
+  EXPECT_FALSE(track_parts::in_menus({"jaklev", "spargusa", "menumap"}));
+  EXPECT_FALSE(track_parts::in_menus({}));
 }

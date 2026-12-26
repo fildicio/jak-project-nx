@@ -6,6 +6,7 @@ This repository is a fork of [OpenGOAL](https://github.com/open-goal/jak-project
 |---|---|
 | OpenGOAL code (most of the repository) | ISC, see [LICENSE](LICENSE) |
 | Code written by Filippo di Ciocchis (fildicio) for this port | Permission required, no commercial use, see [LICENSE-PORT](LICENSE-PORT) |
+| FFmpeg, linked into the Jak X `.nro` only | LGPL 2.1 or later, unmodified FFmpeg 7.1 with devkitPro's Switch patches. `scripts/switch/build-ffmpeg-lgpl.sh` downloads and builds exactly that source; with this repository you can link the game again with your own FFmpeg. |
 | `third-party/`, `scripts/switch/forwarder/`, `post_processing_fsr.*` (AMD) | their own licences, kept next to or inside the files |
 
 This licence covers the author's **own work only**:
@@ -106,11 +107,52 @@ cover and icon pictures in `game/switch/`), nor code written by other contributo
 - `tools/switch/dk_probe/source/bench_fsh.glsl`
 - `tools/switch/dk_probe/source/bench_vsh.glsl`
 - `tools/switch/dk_probe/source/main.cpp`
+- `game/graphics/deko3d_renderer/dk_effect_test.h`
+- `game/graphics/deko3d_renderer/dk_jakx_buckets.h`
+- `game/graphics/deko3d_renderer/dk_jakx_split.h`
+- `game/graphics/deko3d_renderer/dk_limits.h`
+- `game/graphics/opengl_renderer/car_paint_cache.h`
+- `game/graphics/opengl_renderer/loader/tex_share.h`
+- `game/graphics/opengl_renderer/loader/track_parts.h`
+- `game/graphics/opengl_renderer/viewport_math.h`
+- `scripts/switch/build-ffmpeg-lgpl.sh`
+- `test/test_dk_jakx_buckets.cpp`
+- `test/test_dk_jakx_split.cpp`
+- `test/test_dk_occlusion.cpp`
+- `test/test_jakx_graphics.cpp`
+- `test/test_jakx_kernel.cpp`
+- `test/test_jakx_loading.cpp`
+- `test/test_jakx_movie.cpp`
+- `test/test_jakx_opaque.cpp`
+- `test/test_jakx_port.cpp`
 
 ## Author's work, and ISC (based on OpenGOAL code or on another project's interface)
 
 Keep both notices when you reuse these files.
 
+- `game/graphics/deko3d_renderer/shaders/dkgl/car_texture_layer.frag.glsl`
+- `game/graphics/deko3d_renderer/shaders/dkgl/car_texture_layer.vert.glsl`
+- `game/graphics/deko3d_renderer/shaders/dkgl/merc2_fast.frag.glsl`
+- `game/graphics/deko3d_renderer/shaders/dkgl/motion_blur.frag.glsl`
+- `game/graphics/deko3d_renderer/shaders/dkgl/motion_blur.vert.glsl`
+- `game/graphics/deko3d_renderer/shaders/dkgl/movie_yuv.frag.glsl`
+- `game/graphics/deko3d_renderer/shaders/dkgl/movie_yuv.vert.glsl`
+- `game/graphics/deko3d_renderer/shaders/dkgl/plain_texture.frag.glsl`
+- `game/graphics/deko3d_renderer/shaders/dkgl/plain_texture.vert.glsl`
+- `game/graphics/deko3d_renderer/shaders/dkgl/sprite_distort_instanced_jakx.frag.glsl`
+- `game/graphics/deko3d_renderer/shaders/dkgl/sprite_distort_instanced_jakx.vert.glsl`
+- `game/graphics/deko3d_renderer/shaders/dkgl/sprite_distort_jakx.frag.glsl`
+- `game/graphics/deko3d_renderer/shaders/dkgl/sprite_distort_jakx.vert.glsl`
+- `game/graphics/deko3d_renderer/shaders/dkgl/tex_anim_jakx.frag.glsl`
+- `game/graphics/deko3d_renderer/shaders/dkgl/tex_anim_jakx.vert.glsl`
+- `game/graphics/deko3d_renderer/shaders/shrub_opaque.frag.glsl`
+- `game/graphics/deko3d_renderer/shaders/tfrag3_opaque.frag.glsl`
+- `game/graphics/opengl_renderer/shaders/sprite_distort_instanced_jakx.frag`
+- `game/graphics/opengl_renderer/shaders/sprite_distort_instanced_jakx.vert`
+- `game/graphics/opengl_renderer/shaders/sprite_distort_jakx.frag`
+- `game/graphics/opengl_renderer/shaders/sprite_distort_jakx.vert`
+- `game/graphics/opengl_renderer/shaders/tex_anim_jakx.frag`
+- `game/graphics/opengl_renderer/shaders/tex_anim_jakx.vert`
 - `tools/switch/dk_probe/romfs/tfrag3.frag.dksh`
 - `tools/switch/dk_probe/romfs/tfrag3.vert.dksh`
 - `game/graphics/deko3d_renderer/DirectDk.cpp`

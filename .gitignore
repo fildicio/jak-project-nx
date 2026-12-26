@@ -140,3 +140,6 @@ build-mipq/
 hw-logs/
 # playwright MCP session artifacts (screenshots/console logs)
 /.playwright-mcp/
+
+# LGPL FFmpeg for Jak X (scripts/switch/build-ffmpeg-lgpl.sh)
+/build-deps/

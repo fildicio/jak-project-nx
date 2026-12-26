@@ -109,9 +109,15 @@ void CarTextureRenderer::set_target(const GsFrame& frame,
     return;
   }
   m_target = *tex;
+  m_target_w = game_w;
+  m_target_h = game_h;
+  m_target_load_id = 0;
+  m_render_state = render_state;
+  m_layers.clear();
   const auto* level = m_level.empty() ? nullptr : render_state->loader->get_tfrag3_level(m_level);
   const auto* pool_tex = pool.lookup_gpu_texture(frame.fbp() * TBP_PER_FBP);
   if (level && pool_tex) {
+    m_target_load_id = level->load_id;
     for (size_t i = 0; i < level->level->textures.size(); i++) {
       const auto& level_tex = level->level->textures[i];
       auto id = PcTextureId::from_combo_id(level_tex.combo_id);
@@ -122,7 +128,69 @@ void CarTextureRenderer::set_target(const GsFrame& frame,
       }
     }
   }
+}
 
+void CarTextureRenderer::draw_layer(const DmaTransfer& data, SharedRenderState* render_state) {
+  if (!m_target) {
+    return;
+  }
+  auto& pool = *render_state->texture_pool;
+  auto tex = pool.lookup(m_tex0.tbp0());
+  if (!tex || *tex == pool.get_placeholder_texture() || *tex == m_target) {
+    return;
+  }
+
+  m_layers.push_back({(GLuint)*tex, data.read_val<math::Vector<u32, 4>>(16), m_test, m_alpha});
+}
+
+void CarTextureRenderer::paint_layer(GLuint tex,
+                                     const math::Vector<u32, 4>& color,
+                                     const GsTest& test,
+                                     const GsAlpha& alpha) {
+  bool rgb_only = test.alpha_test_enable() && test.alpha_test() == GsTest::AlphaTest::NEVER &&
+                  test.afail() == GsTest::AlphaFail::RGB_ONLY;
+  bool blend = alpha.a_mode() != alpha.b_mode();
+
+  auto& shader = m_render_state->shaders[ShaderId::CAR_TEXTURE_LAYER];
+  shader.activate();
+  auto rgba = color.cast<float>() / 128.f;
+  glUniform1i(glGetUniformLocation(shader.id(), "tex_T0"), 0);
+  glUniform4f(glGetUniformLocation(shader.id(), "rgba"), rgba.x(), rgba.y(), rgba.z(), rgba.w());
+  glUniform1f(glGetUniformLocation(shader.id(), "alpha_scale"), blend ? 255.f / 128.f : 1.f);
+
+  glDisable(GL_DEPTH_TEST);
+  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, rgb_only ? GL_FALSE : GL_TRUE);
+  if (blend) {
+    glEnable(GL_BLEND);
+    glBlendEquation(GL_FUNC_ADD);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+  } else {
+    glDisable(GL_BLEND);
+  }
+
+  glActiveTexture(GL_TEXTURE0);
+  glBindTexture(GL_TEXTURE_2D, tex);
+  glBindVertexArray(m_vao);
+  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+  glBindVertexArray(0);
+  m_layer_count++;
+}
+
+void CarTextureRenderer::end_target() {
+  if (!m_target) {
+    return;
+  }
+  std::vector<u64> key = {m_target_load_id, (u64)m_target_w << 32 | (u64)m_target_h};
+  for (const auto& l : m_layers) {
+    key.insert(key.end(), {l.tex, (u64)l.color.x() << 32 | l.color.y(),
+                           (u64)l.color.z() << 32 | l.color.w(), l.test.data, l.alpha.data});
+  }
+  if (!m_cache.needs_paint(m_target, std::move(key), m_frame)) {
+    m_target = 0;
+    return;
+  }
+
+  const int game_w = m_target_w, game_h = m_target_h;
   if (!m_saved_state) {
     glGetIntegerv(GL_VIEWPORT, m_old_viewport);
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &m_old_framebuffer);
@@ -141,53 +209,13 @@ void CarTextureRenderer::set_target(const GsFrame& frame,
   glBindFramebuffer(GL_FRAMEBUFFER, m_framebuffer);
   glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, m_target, 0);
   glViewport(0, 0, w, h);
-}
 
-void CarTextureRenderer::draw_layer(const DmaTransfer& data, SharedRenderState* render_state) {
-  if (!m_target) {
-    return;
+  for (const auto& l : m_layers) {
+    paint_layer(l.tex, l.color, l.test, l.alpha);
   }
-  auto& pool = *render_state->texture_pool;
-  auto tex = pool.lookup(m_tex0.tbp0());
-  if (!tex || *tex == pool.get_placeholder_texture() || *tex == m_target) {
-    return;
-  }
-
-  bool rgb_only = m_test.alpha_test_enable() && m_test.alpha_test() == GsTest::AlphaTest::NEVER &&
-                  m_test.afail() == GsTest::AlphaFail::RGB_ONLY;
-  bool blend = m_alpha.a_mode() != m_alpha.b_mode();
-
-  auto& shader = render_state->shaders[ShaderId::CAR_TEXTURE_LAYER];
-  shader.activate();
-  auto rgba = data.read_val<math::Vector<u32, 4>>(16).cast<float>() / 128.f;
-  glUniform1i(glGetUniformLocation(shader.id(), "tex_T0"), 0);
-  glUniform4f(glGetUniformLocation(shader.id(), "rgba"), rgba.x(), rgba.y(), rgba.z(), rgba.w());
-  glUniform1f(glGetUniformLocation(shader.id(), "alpha_scale"), blend ? 255.f / 128.f : 1.f);
-
-  glDisable(GL_DEPTH_TEST);
-  glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, rgb_only ? GL_FALSE : GL_TRUE);
-  if (blend) {
-    glEnable(GL_BLEND);
-    glBlendEquation(GL_FUNC_ADD);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
-  } else {
-    glDisable(GL_BLEND);
-  }
-
-  glActiveTexture(GL_TEXTURE0);
-  glBindTexture(GL_TEXTURE_2D, *tex);
-  glBindVertexArray(m_vao);
-  glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-  glBindVertexArray(0);
-  m_layer_count++;
-}
-
-void CarTextureRenderer::end_target() {
-  if (m_target) {
-    glBindTexture(GL_TEXTURE_2D, m_target);
-    glGenerateMipmap(GL_TEXTURE_2D);
-    m_target = 0;
-  }
+  glBindTexture(GL_TEXTURE_2D, m_target);
+  glGenerateMipmap(GL_TEXTURE_2D);
+  m_target = 0;
 }
 
 void CarTextureRenderer::set_level(const char* name) {

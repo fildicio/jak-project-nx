@@ -92,4 +92,12 @@ std::string next_request(const std::vector<std::string>& held, bool ahead, Have&
   return "";
 }
 
+/*!
+ * The menus are up and the game waits for these levels: a load may take most of a frame then. In a
+ * race menu2 is gone.
+ */
+inline bool in_menus(const std::vector<std::string>& held) {
+  return std::find(held.begin(), held.end(), "menu2") != held.end();
+}
+
 }  // namespace track_parts
