@@ -61,6 +61,7 @@ struct Captured {
 const int* s_buckets = dkshrub::kJak1Buckets;
 int s_pass_count = dkshrub::kNumPasses;
 bool s_jak2_style = false;
+bool s_viewport_offset = false;  // Jak X: GL shifts pc_camera by the viewport offset
 std::unordered_map<const tfrag3::ShrubTree*, dkprotovis::Cache> s_pv;
 Captured s_cap[dkshrub::kMaxPasses];
 dktf::FrameDraws s_frame;
@@ -264,6 +265,9 @@ void build_frame(Loader* loader) {
     memcpy(cp.camera, cam.camera, sizeof(cp.camera));
     const auto pcm = make_new_cam_mat(cam.rot, cam.perspective, cam.fog.x(), cam.hvdf_off.z());
     memcpy(cp.pc_camera, pcm.data(), sizeof(cp.pc_camera));
+    if (s_viewport_offset) {
+      dkjakx::apply_viewport_offset(cp.pc_camera, cam.hvdf_off.x(), cam.hvdf_off.y());
+    }
     cp.hvdf_off = cam.hvdf_off;
     cp.trans = cam.trans;
     cp.fog = cam.fog;
@@ -401,8 +405,12 @@ void build_frame(Loader* loader) {
 void set_game(GameVersion v) {
   // J3: jak3 shares jak2's shrub DMA shape (proto-vis packet, no CALL head), so the
   // gen-2 flag covers both.
-  s_jak2_style = v == GameVersion::Jak2 || v == GameVersion::Jak3;
-  if (v == GameVersion::Jak3) {
+  s_jak2_style = v == GameVersion::Jak2 || v == GameVersion::Jak3 || v == GameVersion::JakX;
+  s_viewport_offset = v == GameVersion::JakX;
+  if (v == GameVersion::JakX) {
+    s_buckets = kJakXBuckets.data();
+    s_pass_count = kJakXNumPasses;
+  } else if (v == GameVersion::Jak3) {
     s_buckets = kJak3Buckets;
     s_pass_count = kJak3NumPasses;
   } else if (v == GameVersion::Jak2) {
@@ -416,6 +424,10 @@ void set_game(GameVersion v) {
 
 int pass_count() {
   return s_pass_count;
+}
+
+int pass_bucket(int pass) {
+  return pass >= 0 && pass < s_pass_count ? s_buckets[pass] : -1;
 }
 
 }  // namespace dkshrub

@@ -36,6 +36,7 @@
 #include "game/graphics/display.h"
 #include "game/graphics/opengl_renderer/buckets.h"  // §7.2 phase 1: jak2::BucketId splits
 #include "game/graphics/pipelines/dk_device.h"
+#include "game/graphics/deko3d_renderer/dk_jakx_buckets.h"
 #include "game/graphics/deko3d_renderer/dk_texture_gpu.h"  // T24: P2.3 dktexgpu telemetry
 #include "game/graphics/deko3d_renderer/TFragmentDk.h"     // T60: tfrag world pass
 #include "game/graphics/deko3d_renderer/HfragDk.h"          // T113: hfrag (mountains)
@@ -152,7 +153,9 @@ std::atomic<float> s_dk_pmode_alp{1.f};  // GOAL set_pmode_alp (EE thread), read
 // files, so players silently fell back to the GL path: black (untextured) buildings that a
 // restart sometimes fixed, and fps drops in Haven/Spargus (reporter log: zero [dk] lines).
 bool dk_pass_on(GameVersion version, const char* file) {
-  if (version == GameVersion::Jak1 || version == GameVersion::Jak2) {
+  // Jak X (AI-assisted): same as jak2 -- it has no OpenGL build to opt out to yet.
+  if (version == GameVersion::Jak1 || version == GameVersion::Jak2 ||
+      version == GameVersion::JakX) {
     return true;
   }
   if (version == GameVersion::Jak3 &&
@@ -203,17 +206,23 @@ bool s_dk_jak2_sprite = false;
 bool s_dk_jak3_dkgl = false;
 bool s_dk_jak3_world = false;
 bool s_dk_jak3_sprite = false;
+// Jak X (AI-assisted): the same three.
+bool s_dk_jakx_dkgl = false;
+bool s_dk_jakx_world = false;
+bool s_dk_jakx_sprite = false;
 // J4: the gen-2 dkgl path is two games now. These pick the ACTIVE game's flags so the
 // capture / build / report sites below stay game-agnostic; the per-game parts (bucket
 // tables, hfrag) branch on g_game_version inside those blocks.
 bool dk_gen2_dkgl() {
-  return s_dk_jak2_dkgl || s_dk_jak3_dkgl;
+  return s_dk_jak2_dkgl || s_dk_jak3_dkgl || s_dk_jakx_dkgl;
 }
 bool dk_gen2_world() {
-  return (s_dk_jak2_dkgl && s_dk_jak2_world) || (s_dk_jak3_dkgl && s_dk_jak3_world);
+  return (s_dk_jak2_dkgl && s_dk_jak2_world) || (s_dk_jak3_dkgl && s_dk_jak3_world) ||
+         (s_dk_jakx_dkgl && s_dk_jakx_world);
 }
 bool dk_gen2_sprite() {
-  return (s_dk_jak2_dkgl && s_dk_jak2_sprite) || (s_dk_jak3_dkgl && s_dk_jak3_sprite);
+  return (s_dk_jak2_dkgl && s_dk_jak2_sprite) || (s_dk_jak3_dkgl && s_dk_jak3_sprite) ||
+         (s_dk_jakx_dkgl && s_dk_jakx_sprite);
 }
 // T72 (AI-assisted): OPT-IN shrub pass, gk_dkshrub.txt on top of gk_dktfrag.txt (jak1 only).
 bool s_dk_shrub = false;
@@ -875,6 +884,22 @@ void record_jak3_dkgl(int fb_w, int fb_h) {
                    s_dk_jak3_sprite, dksprite::kJak3SpriteBucket, fb_w, fb_h);
 }
 
+// Jak X (AI-assisted): the jak2 walk with the tables of dk_jakx_buckets.h (viewport 0).
+constexpr auto build_jakx_splits() {
+  std::array<Gen2NativeSplit, dkjakx::kNumNativeSplits> t{};
+  for (int i = 0; i < dkjakx::kNumNativeSplits; i++) {
+    const auto& s = dkjakx::kNativeSplits[i];
+    t[i] = {s.bucket, s.module, s.range};
+  }
+  return t;
+}
+constexpr auto kJakXNativeSplits = build_jakx_splits();
+
+void record_jakx_dkgl(int fb_w, int fb_h) {
+  record_gen2_dkgl(kJakXNativeSplits.data(), dkjakx::kNumNativeSplits, s_dk_jakx_world,
+                   s_dk_jakx_sprite, dksprite::kJakXSpriteBucket, fb_w, fb_h);
+}
+
 bool dktfrag_present() {
   return dk_pass_on(g_game_version, "gk_dktfrag.txt");
 }
@@ -1146,6 +1171,34 @@ void dk_loader_start() {
                       s_gpu_prof ? "ON" : "off",
                       s_dk_jak3_sprite ? "ON" : "OFF (gk_nosprite.txt)");
     }
+  } else if (g_game_version == GameVersion::JakX && dktfrag_present()) {
+    // Jak X (AI-assisted): dkgl capture (init_jakx) with the native tfrag/tie/shrub passes
+    // and particles, viewport 0 only. Merc and direct are dkgl; no hfrag, no sprite near
+    // fade or low-res particles (jak3 tuning, unmeasured here).
+    dktf::set_game(g_game_version);
+    dktie::set_game(g_game_version);
+    dkshrub::set_game(g_game_version);
+    dksprite::set_game(g_game_version);
+    s_dk_jakx_dkgl = dkgl::init(s_dk_tex_pool.get(), s_dk_loader.get());
+    if (s_dk_jakx_dkgl) {
+      char path[96];
+      snprintf(path, sizeof(path), "sdmc:/switch/%s/gk_dkgl_noworld.txt",
+               game_version_names[g_game_version]);
+      s_dk_jakx_world = access(path, F_OK) != 0;
+      snprintf(path, sizeof(path), "sdmc:/switch/%s/gk_gpuprof.txt",
+               game_version_names[g_game_version]);
+      s_gpu_prof = access(path, F_OK) == 0;
+      snprintf(path, sizeof(path), "sdmc:/switch/%s/gk_nosprite.txt",
+               game_version_names[g_game_version]);
+      s_dk_jakx_sprite = access(path, F_OK) != 0;
+      dkdev::set_world_recorder(record_jakx_dkgl);
+      switch_run_logf("[dk] jakx dkgl world ON (%d buckets, native world %s, gpu profiler %s, "
+                      "particles %s)",
+                      dkgl::bucket_count(),
+                      s_dk_jakx_world ? "ON" : "OFF (gk_dkgl_noworld.txt)",
+                      s_gpu_prof ? "ON" : "off",
+                      s_dk_jakx_sprite ? "ON" : "OFF (gk_nosprite.txt)");
+    }
   }
 }
 
@@ -1159,6 +1212,9 @@ void dk_exit() {
   s_dk_jak3_dkgl = false;
   s_dk_jak3_world = false;
   s_dk_jak3_sprite = false;
+  s_dk_jakx_dkgl = false;
+  s_dk_jakx_world = false;
+  s_dk_jakx_sprite = false;
   s_dk_shrub = false;
   s_dk_tie = false;
   s_dk_hfrag = false;
@@ -1480,6 +1536,7 @@ void DkDisplay::render() {
       // the jak1 interleave (#16/#19). jak3 also reads the HFRAG bucket (J4: native
       // mountains, T113/FIX 117's renderer) and walks its own upload list (J3 tables).
       const bool jak3 = g_game_version == GameVersion::Jak3;
+      const bool jakx = g_game_version == GameVersion::JakX;
       if (dk_gen2_world()) {
         CapLap lap(kCapWorld);
         dktf::capture_chain(g_dk->chain_data, g_dk->chain_offset);
@@ -1493,12 +1550,18 @@ void DkDisplay::render() {
       s_sky_hook_data = nullptr;  // no jak1 sky blend on this path
       CapLap lap_walk(kCapWalk);
       s_dkgl_interleave = dkgl::capture_begin(g_dk->chain_data, g_dk->chain_offset);
+      const int* tex_buckets = jak3 ? dksprite::kJak3TexBuckets : dksprite::kJak2TexBuckets;
+      int tex_count = jak3 ? (int)(sizeof(dksprite::kJak3TexBuckets) / sizeof(int))
+                           : (int)(sizeof(dksprite::kJak2TexBuckets) / sizeof(int));
+      int sprite_bucket = jak3 ? dksprite::kJak3SpriteBucket : dksprite::kJak2SpriteBucket;
+      if (jakx) {
+        tex_buckets = dksprite::kJakXTexBuckets.data();
+        tex_count = (int)dksprite::kJakXTexBuckets.size();
+        sprite_bucket = dksprite::kJakXSpriteBucket;
+      }
       dksprite::capture_chain(g_dk->chain_data, g_dk->chain_offset, dk_sprite_upload,
-                              dk_sprite_lookup, dk_upload_bucket_hook,
-                              jak3 ? dksprite::kJak3TexBuckets : dksprite::kJak2TexBuckets,
-                              jak3 ? (int)(sizeof(dksprite::kJak3TexBuckets) / sizeof(int))
-                                   : (int)(sizeof(dksprite::kJak2TexBuckets) / sizeof(int)),
-                              jak3 ? dksprite::kJak3SpriteBucket : dksprite::kJak2SpriteBucket,
+                              dk_sprite_lookup, dk_upload_bucket_hook, tex_buckets, tex_count,
+                              sprite_bucket,
                               dk_gen2_sprite(),  // read_sprites: particles bucket (313 / 570)
                               false,  // head_call: jak2/jak3 chains have no CALL head
                               dk_texture_anim,  // T125: imm-12 -> GL TextureAnimator (dkgl)

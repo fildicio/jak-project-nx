@@ -31,7 +31,10 @@ const std::vector<std::string> kPrograms = {
     // FIX 138: BlitDisplays' end-of-frame effects (FullScreenTexDraw composite + color filter,
     // SlowTimeEffect). The generator got them in FIX 138 but this list did not, so
     // UniformTables failed at HEAD (26 tables vs 24 names). Synced during FIX 155 validation.
-    "simple_texture", "slow_time"};
+    "simple_texture", "slow_time",
+    // Jak X (AI-assisted)
+    "tex_anim_jakx", "sprite_distort_jakx", "sprite_distort_instanced_jakx",
+    "car_texture_layer", "motion_blur", "plain_texture"};
 
 std::string read_generated(const std::string& prog, const std::string& stage) {
   return file_util::read_text_file(

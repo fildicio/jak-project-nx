@@ -31,6 +31,8 @@
 #include "common/versions/versions.h"  // game_version_names (per-game flag paths)
 
 #include "game/graphics/deko3d_renderer/EyeDk.h"  // #19: dkeye::eye_tex_id for Merc2
+#include "game/graphics/deko3d_renderer/dk_jakx_bucket_names.h"
+#include "game/graphics/deko3d_renderer/dk_jakx_buckets.h"
 #include "game/graphics/deko3d_renderer/dk_texture_gpu.h"
 #include "game/graphics/deko3d_renderer/dkgl/dkgl_gl_enums.h"
 #include "game/graphics/deko3d_renderer/dkgl/dkgl_state.h"
@@ -41,6 +43,8 @@
 #include "game/graphics/opengl_renderer/DirectRenderer.h"  // jak2 sky-draw / screen-filter / debug2
 #include "game/graphics/opengl_renderer/ProgressRenderer.h"  // jak2 progress 320 (loading bars + minimap)
 #include "game/graphics/opengl_renderer/Shader.h"
+#include "game/graphics/opengl_renderer/SkyViewportRenderer.h"  // jak x sky
+#include "game/graphics/opengl_renderer/VisDataHandler.h"       // jak x bucket 2
 #include "game/graphics/opengl_renderer/TextureUploadHandler.h"
 #include "game/graphics/opengl_renderer/Warp.h"  // T128: jak2 gmerc-warp 317
 #include "game/graphics/opengl_renderer/ShadowRenderer.h"
@@ -121,6 +125,23 @@ extern float g_shadow2_darken_scale;  // Shadow2.cpp (gk_dkgl_darkshadow.txt)
 #include "dksh/dkgl_simple_texture_vert_dksh.h"  // effects (zoom-blur / color filter)
 #include "dksh/dkgl_slow_time_frag_dksh.h"  // FIX 138: SlowTimeEffect (jak3 slow-time)
 #include "dksh/dkgl_slow_time_vert_dksh.h"
+// Jak X only programs
+#include "dksh/dkgl_tex_anim_jakx_frag_dksh.h"
+#include "dksh/dkgl_tex_anim_jakx_vert_dksh.h"
+#include "dksh/dkgl_sprite_distort_jakx_frag_dksh.h"
+#include "dksh/dkgl_sprite_distort_jakx_vert_dksh.h"
+#include "dksh/dkgl_sprite_distort_instanced_jakx_frag_dksh.h"
+#include "dksh/dkgl_sprite_distort_instanced_jakx_vert_dksh.h"
+#include "dksh/dkgl_car_texture_layer_frag_dksh.h"
+#include "dksh/dkgl_car_texture_layer_vert_dksh.h"
+#include "dksh/dkgl_motion_blur_frag_dksh.h"
+#include "dksh/dkgl_motion_blur_vert_dksh.h"
+#include "dksh/dkgl_plain_texture_frag_dksh.h"
+#include "dksh/dkgl_plain_texture_vert_dksh.h"
+#include "dksh/dkgl_sprite_distort_jakx_frag_jak2_dksh.h"
+#include "dksh/dkgl_sprite_distort_jakx_vert_jak2_dksh.h"
+#include "dksh/dkgl_sprite_distort_instanced_jakx_frag_jak2_dksh.h"
+#include "dksh/dkgl_sprite_distort_instanced_jakx_vert_jak2_dksh.h"
 // jak2 screen constants (HEIGHT_SCALE 0.5, SCISSOR_HEIGHT 416), see game/CMakeLists.txt
 #include "dksh/dkgl_direct_basic_textured_vert_jak2_dksh.h"
 #include "dksh/dkgl_direct_basic_vert_jak2_dksh.h"
@@ -503,6 +524,14 @@ constexpr int kMaxBuckets = kJak1Count > kJak2TableMax
                                : (kJak2TableMax > kJak3TableMax ? kJak2TableMax : kJak3TableMax);
 int s_jak2_ids[kJak2TableMax];
 int s_jak3_ids[kJak3TableMax];
+// Jak X (AI-assisted): dk_jakx_buckets.h (checked against the GL renderer by
+// test/test_dk_jakx_buckets.cpp) plus the five side lists.
+constexpr int kJakXSideLists[] = {kBlackoutList, kTexAnimList, kGlowList, kDistortList,
+                                  kCopyBackList};
+constexpr int kJakXTableMax =
+    dkjakx::kNumDkgl + (int)(sizeof(kJakXSideLists) / sizeof(kJakXSideLists[0]));
+static_assert(kJakXTableMax <= kMaxBuckets, "grow kMaxBuckets for jak x");
+int s_jakx_ids[kJakXTableMax];
 // The active table (selected in init; defaults to jak1 so the file is safe pre-init).
 const int* s_bucket_ids = kJak1Buckets;
 int s_bucket_count = kJak1Count;
@@ -632,6 +661,7 @@ struct ProgramShaders {
   uint32_t frag_size;
   DkShader vsh, fsh;
   bool ok;
+  bool jakx_only = false;  // only loaded (and only takes code memory) on Jak X
 };
 ProgramShaders s_programs[] = {
     {"ocean_common", dkgl_ocean_common_vert_dksh, dkgl_ocean_common_vert_dksh_size,
@@ -713,6 +743,19 @@ ProgramShaders s_programs[] = {
      dkgl_simple_texture_frag_dksh, dkgl_simple_texture_frag_dksh_size, {}, {}, false},
     {"slow_time", dkgl_slow_time_vert_dksh, dkgl_slow_time_vert_dksh_size,
      dkgl_slow_time_frag_dksh, dkgl_slow_time_frag_dksh_size, {}, {}, false},
+    // Jak X (AI-assisted)
+    {"tex_anim_jakx", dkgl_tex_anim_jakx_vert_dksh, dkgl_tex_anim_jakx_vert_dksh_size,
+     dkgl_tex_anim_jakx_frag_dksh, dkgl_tex_anim_jakx_frag_dksh_size, {}, {}, false, true},
+    {"sprite_distort_jakx", dkgl_sprite_distort_jakx_vert_dksh, dkgl_sprite_distort_jakx_vert_dksh_size,
+     dkgl_sprite_distort_jakx_frag_dksh, dkgl_sprite_distort_jakx_frag_dksh_size, {}, {}, false, true},
+    {"sprite_distort_instanced_jakx", dkgl_sprite_distort_instanced_jakx_vert_dksh, dkgl_sprite_distort_instanced_jakx_vert_dksh_size,
+     dkgl_sprite_distort_instanced_jakx_frag_dksh, dkgl_sprite_distort_instanced_jakx_frag_dksh_size, {}, {}, false, true},
+    {"car_texture_layer", dkgl_car_texture_layer_vert_dksh, dkgl_car_texture_layer_vert_dksh_size,
+     dkgl_car_texture_layer_frag_dksh, dkgl_car_texture_layer_frag_dksh_size, {}, {}, false, true},
+    {"motion_blur", dkgl_motion_blur_vert_dksh, dkgl_motion_blur_vert_dksh_size,
+     dkgl_motion_blur_frag_dksh, dkgl_motion_blur_frag_dksh_size, {}, {}, false, true},
+    {"plain_texture", dkgl_plain_texture_vert_dksh, dkgl_plain_texture_vert_dksh_size,
+     dkgl_plain_texture_frag_dksh, dkgl_plain_texture_frag_dksh_size, {}, {}, false, true},
 };
 
 // Vertex shaders whose y-scale differs per game: the jak2 build replaces the jak1 blob.
@@ -741,12 +784,20 @@ const Jak2Vert kJak2Verts[] = {
     {"tfrag3", dkgl_tfrag3_vert_jak2_dksh, dkgl_tfrag3_vert_jak2_dksh_size},  // §7.0 D
     {"etie", dkgl_etie_vert_jak2_dksh, dkgl_etie_vert_jak2_dksh_size},  // §7.0 E
     {"etie_base", dkgl_etie_base_vert_jak2_dksh, dkgl_etie_base_vert_jak2_dksh_size},  // §7.0 E
+    {"sprite_distort_jakx", dkgl_sprite_distort_jakx_vert_jak2_dksh,
+     dkgl_sprite_distort_jakx_vert_jak2_dksh_size},  // Jak X
+    {"sprite_distort_instanced_jakx", dkgl_sprite_distort_instanced_jakx_vert_jak2_dksh,
+     dkgl_sprite_distort_instanced_jakx_vert_jak2_dksh_size},  // Jak X
 };
 
 // T127: sprite_distort.frag also differs per game (SCISSOR_HEIGHT), so the frag blob is
 // swapped the same way as the verts above.
 const Jak2Vert kJak2Frags[] = {
     {"sprite_distort", dkgl_sprite_distort_frag_jak2_dksh, dkgl_sprite_distort_frag_jak2_dksh_size},
+    {"sprite_distort_jakx", dkgl_sprite_distort_jakx_frag_jak2_dksh,
+     dkgl_sprite_distort_jakx_frag_jak2_dksh_size},  // Jak X
+    {"sprite_distort_instanced_jakx", dkgl_sprite_distort_instanced_jakx_frag_jak2_dksh,
+     dkgl_sprite_distort_instanced_jakx_frag_jak2_dksh_size},  // Jak X
 };
 
 void use_jak2_verts() {
@@ -930,7 +981,9 @@ class SwitchEmitter final : public Emitter {
     seg.blit_prev =
         jak2_menu_capture ||
         (s_bucket_ids == s_jak3_ids &&
-         s_bucket_ids[s_cur_bucket] == (int)jak3::BucketId::BLIT_START);
+         s_bucket_ids[s_cur_bucket] == (int)jak3::BucketId::BLIT_START) ||
+        (s_bucket_ids == s_jakx_ids &&
+         s_bucket_ids[s_cur_bucket] == (int)jakx::BucketId::BLIT);
     if (seg.blit_prev) {  // FIX 148: jak3's BLIT_START capture is its menu entry too
       // FIX 135: this is the fx-copy-buf menu-entry capture; the same frame's sky bucket
       // must run full-res (see the s_sky_menu_entry comment near the top).
@@ -1322,9 +1375,15 @@ std::unique_ptr<TextureAnimator> s_tex_anim;
 bool s_tex_anim_frame = false;   // a dispatch opened the list in this capture
 u64 s_tex_anim_dispatches = 0;   // log only
 GLuint s_tex_anim_dummy = 0;     // the animator's "no output" id (all slots at construction)
+// Jak X (AI-assisted): every GL renderer of the jak x set, by no particular order.
+std::vector<std::unique_ptr<BucketRenderer>> s_jakx_renderers;
+std::vector<GLuint> s_jakx_no_anim_slots(256, 0);  // only with gk_dkgl_notexanim.txt
 // GL hands Merc2/TFragment the animator's public slots; here they also hold the static
 // clut defaults, so copy every real animator output over them after each dispatch.
 void merge_tex_anim_slots() {
+  if (g_game_version == GameVersion::JakX) {
+    return;  // jak x renderers read the animator's slots directly, as in GL
+  }
   const auto& pub = *s_tex_anim->slots();
   // J4 (jak3): the gen-2 games each have their own slot vector (their slot name lists
   // differ -- Merc2's anim_slot_array is the active game's).
@@ -1763,7 +1822,8 @@ void log_bad_bucket(const void* data, int bucket, u32 slot, u32 off, u64 tag, co
 // every semi-transparent TIE (the Drill Platform mesh floors, water shine). jak3 stays skipped:
 // the native TieDk draws those categories there.
 bool draws_without_dma(const BucketRenderer* r) {
-  if (g_game_version != GameVersion::Jak2) {
+  // Jak X (AI-assisted): like jak2, the native TieDk does not draw the tie categories.
+  if (g_game_version != GameVersion::Jak2 && g_game_version != GameVersion::JakX) {
     return false;
   }
   for (const auto& cat : s_tie_cats) {
@@ -1796,6 +1856,8 @@ void run_bucket(BucketRenderer* r, const void* data, u32 buckets_base, int bucke
   const u32 slot165 = buckets_base + 16 * (u32)bucket;
   if (bucket < 1000 && !sky_halfres_wants(bucket) &&
       !(s_bucket_ids == s_jak3_ids && bucket == (int)jak3::BucketId::TEX_HUD_HUD_ALPHA) &&
+      !(s_bucket_ids == s_jakx_ids && (bucket == (int)jakx::BucketId::TEX_HUD_HUD_ALPHA ||
+                                       bucket == (int)jakx::BucketId::BUCKET784)) &&
       bucket_chain_inert(data, slot165, slot165 + 16) && !draws_without_dma(r)) {
     s_lists[list_idx].draws = 0;
     s_empty_skips++;
@@ -1928,6 +1990,20 @@ void run_bucket(BucketRenderer* r, const void* data, u32 buckets_base, int bucke
       s_blit->apply_color_filter(s_srs.get(), cfprof);
       set_int_attrib_draws(false);
     }
+  }
+  // Jak X (AI-assisted): dispatch_buckets_jakx runs these two right after their bucket.
+  if (s_blit && s_bucket_ids == s_jakx_ids &&
+      (bucket == (int)jakx::BucketId::BUCKET784 ||
+       bucket == (int)jakx::BucketId::TEX_HUD_HUD_ALPHA)) {
+    ProfilerNode node("jakx-fx");
+    ScopedProfilerNode fxprof(&node);
+    set_int_attrib_draws(true);  // FullScreenTexDraw draws with a GL_INT index attrib
+    if (bucket == (int)jakx::BucketId::BUCKET784) {
+      s_blit->apply_motion_blur(s_srs.get(), fxprof);
+    } else {
+      s_blit->apply_color_filter(s_srs.get(), fxprof);
+    }
+    set_int_attrib_draws(false);
   }
   s_lists[list_idx].draws = draw_count() - draws_before;
   s_win_draws[list_idx] += s_lists[list_idx].draws;  // Row I: per-window draw profile
@@ -2831,12 +2907,203 @@ void pool_draw_stamp(u64 gpu_id) {
 }
 }  // namespace
 
+// Jak X (AI-assisted): OpenGLRenderer::init_bucket_renderers_jakx, viewport 0 and the common
+// buckets, for everything the native passes don't draw. Split screen (VP1) is not wired.
+bool init_jakx(TexturePool* pool, Loader* loader, int loaded) {
+  using dkjakx::Kind;
+  {
+    int n = 0;
+    for (const auto& b : dkjakx::kDkglBuckets) {
+      s_jakx_ids[n++] = b.id;
+    }
+    for (int id : kJakXSideLists) {
+      s_jakx_ids[n++] = id;
+    }
+    std::sort(s_jakx_ids, s_jakx_ids + n);
+    s_bucket_ids = s_jakx_ids;
+    s_bucket_count = n;
+  }
+  std::shared_ptr<TexturePool> pool_ref(pool, [](TexturePool*) {});
+  std::shared_ptr<Loader> loader_ref(loader, [](Loader*) {});
+  s_srs = std::make_unique<SharedRenderState>(pool_ref, loader_ref, g_game_version);
+  s_srs->no_multidraw = true;  // dkgl has no EXT_indexed_multi_draw
+  s_srs->bucket_for_vis_copy = dkjakx::kVisBucket;
+  s_srs->num_vis_to_copy = dkjakx::kPrisLevels;
+
+  if (!flag("gk_dkgl_notexanim.txt")) {
+    s_tex_anim = std::make_unique<TextureAnimator>(s_srs->shaders, s_common_level,
+                                                   g_game_version);
+    s_tex_anim_dummy = s_tex_anim->slots()->empty() ? 0 : s_tex_anim->slots()->front();
+  }
+  const std::vector<GLuint>* anim_slots =
+      s_tex_anim ? s_tex_anim->slots() : &s_jakx_no_anim_slots;
+  set_anim_slots(anim_slots->data(), anim_slots->size());
+  if (!flag("gk_dkgl_noglow.txt")) {
+    s_glow = std::make_unique<GlowRenderer>();
+  }
+  s_merc2 = std::make_shared<Merc2>(s_srs->shaders, anim_slots);
+  s_generic2 = std::make_shared<Generic2>(s_srs->shaders);
+  s_eyes = std::make_unique<EyeRenderer>("eyes", 0);
+  s_eyes->init_shaders(s_srs->shaders);
+  s_eyes->init_textures(*pool, GameVersion::JakX);
+  s_srs->eye_renderer = s_eyes.get();
+
+  auto add = [&](std::unique_ptr<BucketRenderer> r) -> BucketRenderer* {
+    r->init_shaders(s_srs->shaders);
+    r->init_textures(*pool, GameVersion::JakX);
+    s_jakx_renderers.push_back(std::move(r));
+    return s_jakx_renderers.back().get();
+  };
+  const bool no_tie = flag("gk_dkgl_notie.txt");
+  // tie masters first: the categories of a level need theirs
+  Tie3* masters[dkjakx::kLevels] = {};
+  for (const auto& b : dkjakx::kDkglBuckets) {
+    if (b.kind == Kind::TieMaster && !no_tie) {
+      auto m = std::make_unique<Tie3SetupOnly>(dkjakx::kBucketNames[b.id], b.id, b.level,
+                                               anim_slots);
+      m->init_shaders(s_srs->shaders);
+      masters[b.level] = m.get();
+      s_tie_masters[b.level] = std::move(m);
+      s_renderers[list_index(b.id)] = masters[b.level];
+    }
+  }
+  VisDataHandler* vis = nullptr;
+  for (const auto& b : dkjakx::kDkglBuckets) {
+    const char* name = dkjakx::kBucketNames[b.id];
+    const int i = list_index(b.id);
+    switch (b.kind) {
+      case Kind::Vis: {
+        auto r = std::make_unique<VisDataHandler>(name, b.id);
+        vis = r.get();
+        s_renderers[i] = add(std::move(r));
+        break;
+      }
+      case Kind::Blit:
+        s_blit = std::make_unique<BlitDisplays>(name, b.id);
+        s_blit->init_shaders(s_srs->shaders);
+        s_blit->init_textures(*pool, GameVersion::JakX);
+        s_renderers[i] = s_blit.get();
+        break;
+      case Kind::Sky:
+        s_renderers[i] = add(std::make_unique<SkyViewportRenderer>(name, b.id, 1024 * 8));
+        break;
+      case Kind::OceanMidFar:
+        s_mid_far = std::make_unique<OceanMidAndFar>(name, b.id);
+        s_mid_far->init_shaders(s_srs->shaders);
+        s_mid_far->init_textures(*pool, GameVersion::JakX);
+        s_renderers[i] = s_mid_far.get();
+        break;
+      case Kind::OceanNear:
+        s_near = std::make_unique<OceanNear>(name, b.id);
+        s_near->init_shaders(s_srs->shaders);
+        s_near->init_textures(*pool, GameVersion::JakX);
+        s_renderers[i] = s_near.get();
+        break;
+      case Kind::TieMaster:
+        break;  // above
+      case Kind::TieTrans:
+      case Kind::TieTransEnvmap:
+      case Kind::TieWater:
+      case Kind::TieWaterEnvmap: {
+        if (!masters[b.level]) {
+          break;
+        }
+        const int c = (int)b.kind - (int)Kind::TieTrans;
+        const tfrag3::TieCategory cats[4] = {
+            tfrag3::TieCategory::TRANS, tfrag3::TieCategory::TRANS_ENVMAP,
+            tfrag3::TieCategory::WATER, tfrag3::TieCategory::WATER_ENVMAP};
+        s_tie_cats[c][b.level] =
+            std::make_unique<Tie3AnotherCategory>(name, b.id, masters[b.level], cats[c]);
+        s_renderers[i] = s_tie_cats[c][b.level].get();
+        break;
+      }
+      case Kind::TfragWater:
+        s_water_tfrags[b.level] = std::make_unique<TFragment>(
+            name, b.id, std::vector{tfrag3::TFragmentTreeKind::WATER}, false, b.level,
+            anim_slots);
+        s_water_tfrags[b.level]->init_shaders(s_srs->shaders);
+        s_renderers[i] = s_water_tfrags[b.level].get();
+        break;
+      case Kind::Merc:
+        s_merc_buckets[i] = std::make_unique<Merc2BucketRenderer>(name, b.id, s_merc2);
+        s_renderers[i] = s_merc_buckets[i].get();
+        break;
+      case Kind::Generic:
+      case Kind::GenericPrim:
+        s_generic_buckets[i] = std::make_unique<Generic2BucketRenderer>(
+            name, b.id, s_generic2,
+            b.kind == Kind::Generic ? Generic2::Mode::NORMAL : Generic2::Mode::PRIM);
+        s_generic_buckets[i]->init_textures(*pool, GameVersion::JakX);
+        s_renderers[i] = s_generic_buckets[i].get();
+        break;
+      case Kind::Shadow:
+        s_renderers[i] = add(std::make_unique<Shadow2>(name, b.id));
+        break;
+      case Kind::Warp:
+        s_renderers[i] = add(std::make_unique<Warp>(name, b.id, s_generic2));
+        break;
+      case Kind::TexEyes:
+      case Kind::TexCar:
+      case Kind::TexDirect: {
+        // GL's TextureUploadHandler. The native walk (SpriteDk) already replayed the uploads
+        // and ran the texture animator; this draws the eyes and the direct data. Car
+        // textures need render-to-loader-texture support dkgl does not have yet.
+        auto r = std::make_unique<TextureUploadHandler>(name, b.id, nullptr,
+                                                        b.kind == Kind::TexDirect);
+        r->set_fake_uploads(true);
+        s_renderers[i] = add(std::move(r));
+        s_eye_list[i] = b.kind != Kind::TexDirect;
+        break;
+      }
+      case Kind::MotionBlur:
+        s_renderers[i] = add(std::make_unique<SkipRenderer>(name, b.id));
+        break;
+      case Kind::Direct:
+        s_renderers[i] = add(std::make_unique<DirectRenderer>(name, b.id, 0x8000));
+        break;
+    }
+  }
+  // GL switches the camera and draw region per viewport through this; a no-op with one.
+  s_srs->select_viewport = [vis](int viewport) { vis->select_viewport(s_srs.get(), viewport); };
+  s_blackout = std::make_unique<FullScreenDraw>();
+  switch_run_logf(
+      "[dkgl] jakx init ok: programs=%d buckets=%d mem=%u KB persistent used=%u B; car textures"
+      " are not composited, split screen (vp1) is not drawn",
+      loaded, s_bucket_count, kMemBytes / 1024, s_persist.used);
+  return true;
+}
+
+// Jak X (AI-assisted): one log line per bucket that has data and is drawn by nobody on purpose
+// or by accident (viewport 1, or a table bucket left without a renderer). Buckets the GL
+// renderer skips too are not listed (test/test_dk_jakx_buckets.cpp keeps that set closed).
+void jakx_log_undrawn(const void* chain_data, u32 buckets_base) {
+  static bool s_done[(int)jakx::BucketId::MAX_BUCKETS] = {};
+  for (int id = 0; id < (int)jakx::BucketId::MAX_BUCKETS; id++) {
+    if (s_done[id]) {
+      continue;
+    }
+    const char* name = dkjakx::kBucketNames[id];
+    const size_t len = strlen(name);
+    const bool vp1 = len > 4 && strcmp(name + len - 4, "_VP1") == 0;
+    const int i = vp1 ? -1 : list_index(id);
+    if (!vp1 && (i < 0 || s_renderers[i])) {
+      continue;
+    }
+    const u32 slot = buckets_base + 16 * (u32)id;
+    if (!bucket_chain_inert(chain_data, slot, slot + 16)) {
+      s_done[id] = true;
+      switch_run_logf("[dkgl] jakx: bucket %d %s has data and is not drawn (%s)", id, name,
+                      vp1 ? "split screen" : "no renderer");
+    }
+  }
+}
+
 bool init(TexturePool* pool, Loader* loader) {
   if (s_active) {
     return true;
   }
   if (g_game_version != GameVersion::Jak1 && g_game_version != GameVersion::Jak2 &&
-      g_game_version != GameVersion::Jak3) {
+      g_game_version != GameVersion::Jak3 && g_game_version != GameVersion::JakX) {
     return false;
   }
   if (flag("gk_dkocean_native.txt")) {
@@ -2888,7 +3155,12 @@ bool init(TexturePool* pool, Loader* loader) {
     // swap runs for every non-jak1 game.
     use_jak2_verts();
   }
+  int wanted = 0;
   for (auto& p : s_programs) {
+    if (p.jakx_only && g_game_version != GameVersion::JakX) {
+      continue;
+    }
+    wanted++;
     p.ok = load_shader(&p.vsh, p.vert, p.vert_size, &code_off) &&
            load_shader(&p.fsh, p.frag, p.frag_size, &code_off);
     loaded += p.ok ? 1 : 0;
@@ -2896,7 +3168,7 @@ bool init(TexturePool* pool, Loader* loader) {
       switch_run_logf("[dkgl] shader %s failed to load", p.name);
     }
   }
-  if (loaded != (int)(sizeof(s_programs) / sizeof(s_programs[0]))) {
+  if (loaded != wanted) {
     return false;
   }
 
@@ -2904,7 +3176,9 @@ bool init(TexturePool* pool, Loader* loader) {
   // GL objects. Outside a frame, glBufferData goes to persistent storage.
   install_glad();
   // #19: decide before ShaderLibrary links the programs (SharedRenderState below)
-  s_merc_native = flag("gk_dkgl_nativemerc.txt") || flag("gk_dkgl_noemerc.txt");
+  // jak x has no native MercDk: dkgl is the only merc.
+  s_merc_native = g_game_version != GameVersion::JakX &&
+                  (flag("gk_dkgl_nativemerc.txt") || flag("gk_dkgl_noemerc.txt"));
   dktexgpu::set_desc_invalidate(!flag("gk_dk_nodescinval.txt"));  // FIX 159 A/B
   switch_run_logf("[dk] FIX 159 descriptor-cache invalidate %s",
                   dktexgpu::desc_invalidate_flags() ? "ON" : "OFF (gk_dk_nodescinval.txt)");
@@ -2918,6 +3192,13 @@ bool init(TexturePool* pool, Loader* loader) {
   set_pool_draw_stamp_hook(&pool_draw_stamp);
   frame_end();
   // dk_renderer owns the pool and loader (unique_ptr); SharedRenderState wants shared_ptr.
+  if (g_game_version == GameVersion::JakX) {
+    if (!init_jakx(pool, loader, loaded)) {
+      return false;
+    }
+    s_active = true;
+    return true;
+  }
   if (g_game_version == GameVersion::Jak2) {
     // §7.2 phase 1 (AI-assisted): jak2 renderer set; everything above (memblocks, programs,
     // glad overrides) is game-agnostic. A failure here leaves active() false, so the caller
@@ -3054,7 +3335,8 @@ bool capture_begin(const void* chain_data, u32 chain_offset) {
   static bool s_copyback_checked = false;
   if (!s_copyback_checked) {
     s_copyback_checked = true;
-    s_copyback_on = flag("gk_dkgl_copyback.txt");
+    // jak x: GL always applies the end-of-frame effects (color filter, copy back)
+    s_copyback_on = g_game_version == GameVersion::JakX || flag("gk_dkgl_copyback.txt");
     g_dkgl_copyprobe = true;
     switch_run_logf("[dkgl] copyback %s (gk_dkgl_copyback.txt)",
                     s_copyback_on ? "ON" : "off");
@@ -3116,6 +3398,13 @@ bool capture_begin(const void* chain_data, u32 chain_offset) {
         memcpy(s_srs->fog_color.data(), regs.data + 144, 4);
       }
     }
+  } else if (g_game_version == GameVersion::JakX) {
+    // GL setup_frame + dispatch_buckets_jakx: VisDataHandler (bucket 2) then fills the vis,
+    // fog colour and camera for this frame.
+    s_srs->default_regs_buffer = 0;
+    s_srs->reset();
+    s_srs->current_viewport = -1;
+    s_srs->num_viewports = 1;
   } else {
     s_srs->default_regs_buffer = 0;  // GL jak2 never sets one
     // FIX 156 (AI-assisted, jak3 HW 2026-11-23: distant wasteland cars/grass solid black):
@@ -3164,6 +3453,9 @@ bool capture_begin(const void* chain_data, u32 chain_offset) {
   s_cap_chain = chain_data;
   s_cap_base = buckets_base;
   s_cap_next = 0;
+  if (g_game_version == GameVersion::JakX) {
+    jakx_log_undrawn(chain_data, buckets_base);
+  }
   // T125: the tex-anim list is per capture. No dispatch this frame -> record_tex_anim()
   // must not replay the previous frame's segments (skull gems would lag one frame).
   s_tex_anim_frame = false;
@@ -3243,6 +3535,10 @@ bool tex_anim_begin() {
   pending_target_consumed();
   s_color_mask = DkColorMask_RGBA;
   open_segment(true);
+  if (g_game_version == GameVersion::JakX) {
+    // jak x draws effects from the frame itself (GL TextureUploadHandler::render does this)
+    s_tex_anim->set_render_fb(s_srs->render_fb, s_srs->render_fb_w, s_srs->render_fb_h);
+  }
   return true;
 }
 void tex_anim_end() {
@@ -3322,7 +3618,8 @@ void glow_dma(DmaFollower& dma) {
   auto templ_2 = dma.read_and_advance();
   auto bo = dma.read_and_advance();
   auto flushe = dma.read_and_advance();
-  if (templ_1.size_bytes != 16 * 0x54 || templ_2.size_bytes != 16 * 0x54 ||
+  const u32 templ_qwc = g_game_version == GameVersion::JakX ? 0x55 : 0x54;
+  if (templ_1.size_bytes != 16 * templ_qwc || templ_2.size_bytes != 16 * templ_qwc ||
       bo.size_bytes != 0 || flushe.size_bytes != 0) {
     s_glow_bad++;
     return;
@@ -3453,7 +3750,9 @@ bool distort_begin() {
     return false;
   }
   if (s_distort_frame_data.empty()) {
-    s_distort_frame_data.resize(kMaxDistortSprites);
+    // GL sprite_max_distort_sprites: jak x has 384 blocks of 12
+    s_distort_frame_data.resize(g_game_version == GameVersion::JakX ? 384 * 12
+                                                                    : kMaxDistortSprites);
   }
   if (s_distort_vao == 0) {
     distort_make_objects();
@@ -3580,6 +3879,13 @@ void distort_dma(DmaFollower& dma) {
   const auto& c = s_distort_tables.color;
   const float colorf[4] = {c.x() / 255.0f, c.y() / 255.0f, c.z() / 255.0f, c.w() / 255.0f};
   uniform4fv(get_uniform_location((u32)shader.id(), "u_color"), 1, colorf);
+  if (g_game_version == GameVersion::JakX) {
+    // GL distort_set_tex_uniforms with one viewport: identity
+    const float tex_y[2] = {1.f, 0.f};
+    const float tex_scale[2] = {1.f, 1.f};
+    uniform2fv(get_uniform_location((u32)shader.id(), "u_tex_y"), 1, tex_y);
+    uniform2fv(get_uniform_location((u32)shader.id(), "u_tex_scale"), 1, tex_scale);
+  }
   // vertex + index data, then the strips (split by the restart index, ocean/shadow2 path)
   // FIX 142 (AI-assisted): DYNAMIC_DRAW, not STATIC_DRAW. buffer_data() pins every
   // STATIC_DRAW+data spec into the 2 MB persistent ring; the distort verts/indices are
@@ -3753,7 +4059,9 @@ void capture_end() {
                             ? 63
                             : g_game_version == GameVersion::Jak2
                                   ? (int)jak2::BucketId::OCEAN_NEAR
-                                  : (int)jak3::BucketId::OCEAN_NEAR))]
+                                  : g_game_version == GameVersion::JakX
+                                        ? (int)jakx::BucketId::OCEAN_NEAR_VP0
+                                        : (int)jak3::BucketId::OCEAN_NEAR))]
             .segs.size(), s_data[s_slot].high / 1024, kDataBytes / 1024,
         s_ubo[s_slot].high / 1024, kUboBytes / 1024, s_data[s_slot].fails, s_ubo[s_slot].fails,
         (unsigned long long)draw_count(), (unsigned long long)skipped_draw_count(),

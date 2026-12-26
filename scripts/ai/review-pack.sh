@@ -16,7 +16,7 @@ echo; echo "== deko3d lint"
 python3 scripts/ai/check-dk.py | tail -12
 
 echo; echo "== last Switch build per game"
-for g in jak1 jak2 jak3; do
+for g in jak1 jak2 jak3 jakx; do
   L="build-switch-$g/ai-check.log"
   if [ -f "$L" ]; then
     printf '%s: %s  (log %s)\n' "$g" "$(md5 -q build-switch-$g/game/gk.nro 2>/dev/null || md5sum build-switch-$g/game/gk.nro | cut -c1-32)" "$(date -r "$L" '+%m-%d %H:%M')"

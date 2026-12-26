@@ -18,3 +18,14 @@
 #else
 #define SWITCH_LOG_PATH(file_name) "sdmc:/" file_name
 #endif
+
+/*!
+ * Jak X (AI-assisted): for the debug flags and dumps that name one game's folder whatever game
+ * runs (they predate the other games). A Jak X build uses its own folder instead: the SD card
+ * folders of the trilogy are never read or written (scripts/ai/check-switch.sh jakx checks).
+ */
+#ifdef SWITCH_GAME_IS_JAKX
+#define SWITCH_FLAG_PATH(game, file_name) "sdmc:/switch/jakx/" file_name
+#else
+#define SWITCH_FLAG_PATH(game, file_name) "sdmc:/switch/" game "/" file_name
+#endif

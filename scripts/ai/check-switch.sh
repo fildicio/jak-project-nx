@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # AI build gate (AI-assisted): docker build + EL0 sysreg audit. Never deploys.
-# Usage: scripts/ai/check-switch.sh [jak1|jak2|jak3] [--no-build]
+# Usage: scripts/ai/check-switch.sh [jak1|jak2|jak3|jakx] [--no-build]
 # Prints a short PASS/FAIL summary; full build log in build-switch-<game>/ai-check.log.
 set -uo pipefail
 
@@ -8,9 +8,9 @@ GAME=jak1
 NO_BUILD=0
 for a in "$@"; do
   case "$a" in
-    jak1|jak2|jak3) GAME="$a" ;;
+    jak1|jak2|jak3|jakx) GAME="$a" ;;
     --no-build) NO_BUILD=1 ;;
-    *) echo "FAIL: usage: check-switch.sh [jak1|jak2|jak3] [--no-build]"; exit 2 ;;
+    *) echo "FAIL: usage: check-switch.sh [jak1|jak2|jak3|jakx] [--no-build]"; exit 2 ;;
   esac
 done
 
@@ -56,6 +56,20 @@ if [[ -n "$BAD" ]]; then
   echo "FAIL: forbidden EL0 sysreg read(s): $(echo $BAD)"
   echo "Locate: objdump -d $ELF | grep -n 'mrs.*<reg>' (inside the docker image)"
   exit 1
+fi
+
+# A Jak X build must never read or write the trilogy's folders on the SD card: none of those paths
+# may be in the binary (game/switch/log_paths.h SWITCH_FLAG_PATH).
+if [[ "$GAME" == "jakx" ]]; then
+  for f in "$ELF" "$BUILD/game/gk.nro"; do
+    [[ -f "$f" ]] || { echo "FAIL: $f missing"; exit 1; }
+    HITS=$(LC_ALL=C grep -ao '[[:print:]]*/switch/jak[123][[:print:]]*' "$f" | sort -u)
+    if [[ -n "$HITS" ]]; then
+      echo "FAIL: $f names another game's SD folder:"; echo "$HITS" | head -20
+      exit 1
+    fi
+  done
+  echo "no trilogy SD path in the jakx binaries"
 fi
 
 echo "PASS: $GAME  nro=$BUILD/game/gk.nro  md5=$(md5 -q "$BUILD/game/gk.nro" 2>/dev/null)"

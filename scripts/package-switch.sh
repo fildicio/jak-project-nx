@@ -39,8 +39,8 @@ EOF
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 GAME="${GAME:-jak1}"
 case "${GAME}" in
-  jak1|jak2|jak3) ;;
-  *) echo "error: unsupported GAME '${GAME}' (expected jak1, jak2 or jak3)" >&2; exit 1 ;;
+  jak1|jak2|jak3|jakx) ;;
+  *) echo "error: unsupported GAME '${GAME}' (expected jak1, jak2, jak3 or jakx)" >&2; exit 1 ;;
 esac
 BUILD_DIR="${1:-${ROOT}/build-switch}"
 ISO_DIR="${2:-${ROOT}/iso_data/${GAME}}"

@@ -20,6 +20,7 @@
 // failed record_mip_chain shows up as "result black, temp healthy" in the log
 // instead of flat/black water with no clue.
 #include "game/graphics/deko3d_renderer/dk_ocean_driver.h"
+#include "game/switch/log_paths.h"
 
 #if defined(__SWITCH__)
 #include <deko3d.h>
@@ -291,11 +292,11 @@ void init_textures(TexturePool* pool, GameVersion version) {
 // The ocean pass is jak1-only (dk_renderer.cpp s_dk_ocean), so the path is
 // fixed. Both off by default; sd-sync.sh does not manage these files.
 void init_debug_flags() {
-  s_flag_no_mip = access("sdmc:/switch/jak1/gk_oceannomip.txt", F_OK) == 0;
+  s_flag_no_mip = access(SWITCH_FLAG_PATH("jak1", "gk_oceannomip.txt"), F_OK) == 0;
   if (s_flag_no_mip) {
     switch_run_logf("[dk] ocean mip sampling OFF (gk_oceannomip.txt)");
   }
-  s_flag_levels = access("sdmc:/switch/jak1/gk_oceanlevels.txt", F_OK) == 0;
+  s_flag_levels = access(SWITCH_FLAG_PATH("jak1", "gk_oceanlevels.txt"), F_OK) == 0;
   if (s_flag_levels) {
     switch_run_logf("[dk] ocean mip level readback ON (gk_oceanlevels.txt, 1/600 frames)");
   }

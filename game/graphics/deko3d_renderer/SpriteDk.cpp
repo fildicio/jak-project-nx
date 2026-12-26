@@ -56,6 +56,7 @@ GlowFn s_glow = nullptr;      // T126: jak2 glow section -> GL GlowRenderer via 
 DistortFn s_distort = nullptr;  // T127: jak2 distort section -> GL distorter via dkgl
 bool s_jak2 = false;          // §7.2 particles: walking GL Sprite3::render_jak2's layout
 bool s_jak3 = false;          // J3 (jak3): flag&0x30 corner order (GL Sprite3 render_2d)
+bool s_jakx = false;          // Jak X: 2 qw frame setup, TEST_1 in the adgif clamp slot
 
 void init_default_mode() {
   s_default_mode = DrawMode();
@@ -125,6 +126,12 @@ void do_block(uint16_t mode, uint32_t count, const SpriteVecData2d* vec, const A
     if (GsRegisterAddress(ag.clamp_addr) == GsRegisterAddress::ZBUF_1) {
       GsZbuf z(ag.clamp_data);
       s_mode.set_depth_write_enable(!z.zmsk());
+    } else if (s_jakx && GsRegisterAddress(ag.clamp_addr) == GsRegisterAddress::TEST_1) {
+      // GL Sprite3::handle_test
+      const GsTest reg(ag.clamp_data);
+      s_mode.set_depth_test(reg.ztest());
+      s_mode.set_depth_write_enable(
+          !(reg.alpha_test_enable() && reg.alpha_test() == GsTest::AlphaTest::NEVER));
     } else {
       s_mode.set_clamp_s_enable(ag.clamp_data & 0b001);
       s_mode.set_clamp_t_enable(ag.clamp_data & 0b100);
@@ -317,11 +324,11 @@ void walk_sprite_bucket(const void* data, uint32_t slot, uint32_t next) {
     }
   }
 
-  // handle_sprite_frame_setup: direct setup (48 B), frame data, MSCALF, BASE/OFFSET
+  // handle_sprite_frame_setup: direct setup (48 B, jak x 32), frame data, MSCALF, BASE/OFFSET
   auto direct = d.read_and_advance();
   auto frame = d.read_and_advance();
   const int want = s_jak2 ? (int)sizeof(SpriteFrameData) : (int)sizeof(SpriteFrameDataJak1);
-  if (direct.size_bytes != 48 || frame.size_bytes != want) {
+  if (direct.size_bytes != (s_jakx ? 32u : 48u) || frame.size_bytes != want) {
     s_stats.bad = true;
     return;
   }
@@ -480,6 +487,7 @@ uint64_t frag_params(Slot* s, float amin, float amax) {
 // distort sections) is a capture_chain parameter or shared with jak2's layout.
 void set_game(GameVersion v) {
   s_jak3 = v == GameVersion::Jak3;
+  s_jakx = v == GameVersion::JakX;
 }
 
 void set_near_fade(float screen_frac_end) {

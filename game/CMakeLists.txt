@@ -540,6 +540,14 @@ if(NINTENDO_SWITCH)
                       dkgl/ocean_envmap_haze.vert dkgl/ocean_envmap_haze.frag
                       dkgl/ocean_texture.vert dkgl/ocean_texture.frag
                       dkgl/ocean_texture_mipmap.vert dkgl/ocean_texture_mipmap.frag
+                      # Jak X (AI-assisted): loaded at run time only when the game is Jak X
+                      dkgl/tex_anim_jakx.vert dkgl/tex_anim_jakx.frag
+                      dkgl/sprite_distort_jakx.vert dkgl/sprite_distort_jakx.frag
+                      dkgl/sprite_distort_instanced_jakx.vert
+                      dkgl/sprite_distort_instanced_jakx.frag
+                      dkgl/car_texture_layer.vert dkgl/car_texture_layer.frag
+                      dkgl/motion_blur.vert dkgl/motion_blur.frag
+                      dkgl/plain_texture.vert dkgl/plain_texture.frag
                       dkgl/generic.vert dkgl/generic.frag  # T111
                       dkgl/shadow.vert dkgl/shadow.frag  # T113
                       dkgl/shadow2.vert dkgl/shadow2.frag  # §7.2 phase 2: jak2 shadows
@@ -605,6 +613,9 @@ if(NINTENDO_SWITCH)
                       # T127: both stages of the distorter differ (vert HEIGHT_SCALE,
                       # frag SCISSOR_HEIGHT)
                       dkgl/sprite_distort.vert dkgl/sprite_distort.frag
+                      dkgl/sprite_distort_jakx.vert dkgl/sprite_distort_jakx.frag
+                      dkgl/sprite_distort_instanced_jakx.vert
+                      dkgl/sprite_distort_instanced_jakx.frag
                       # J9 (AI-assisted): hfrag is a jak3-only native pass; its vert
                       # baked the jak1 y-scale and drew the mountains ~1.86x too tall.
                       hfrag.vert)
@@ -724,6 +735,11 @@ if(NINTENDO_SWITCH)
         set(GK_NRO_TITLE "Jak 3")
         set(GK_NRO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-cover-jak3.jpg")
         set(GK_NRO_ICON_FALLBACK "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-icon-jak3.jpg")
+    elseif(SWITCH_GAME STREQUAL "jakx")
+        # (AI-assisted) no Jak X box art yet: reuse the generic OpenGOAL icon as a placeholder.
+        set(GK_NRO_TITLE "Jak X")
+        set(GK_NRO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-icon.jpg")
+        set(GK_NRO_ICON_FALLBACK "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-icon.jpg")
     else()
         set(GK_NRO_TITLE "Jak and Daxter")
         set(GK_NRO_ICON "${CMAKE_CURRENT_SOURCE_DIR}/switch/gk-cover-jak1.jpg")

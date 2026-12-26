@@ -1,4 +1,5 @@
 #include "TextureAnimator.h"
+#include "game/switch/log_paths.h"
 
 #include "game/graphics/opengl_renderer/background/background_common.h"
 #include "game/graphics/opengl_renderer/GfxDrawStats.h"
@@ -1305,8 +1306,8 @@ bool tex_anim_flag_off(const char* path) {
   return f != nullptr;
 }
 const bool s_tex_anim_no_dma_publish =
-    tex_anim_flag_off("sdmc:/switch/jak2/gk_dkgl_nodmatex.txt");
-const bool s_tex_anim_no_arrays = tex_anim_flag_off("sdmc:/switch/jak2/gk_dkgl_noanim.txt");
+    tex_anim_flag_off(SWITCH_FLAG_PATH("jak2", "gk_dkgl_nodmatex.txt"));
+const bool s_tex_anim_no_arrays = tex_anim_flag_off(SWITCH_FLAG_PATH("jak2", "gk_dkgl_noanim.txt"));
 }  // namespace
 #endif
 
@@ -1889,7 +1890,7 @@ void TextureAnimator::handle_clouds_and_fog(const DmaTransfer& tf,
   // update_opengl_noise_texture). Without them the sky samples the level's raw static
   // texture (diagonal streaks). gk_dkgl_noclouds.txt turns them off for A/B.
   static const bool s_clouds_off = [] {
-    FILE* f = std::fopen("sdmc:/switch/jak2/gk_dkgl_noclouds.txt", "r");
+    FILE* f = std::fopen(SWITCH_FLAG_PATH("jak2", "gk_dkgl_noclouds.txt"), "r");
     if (f) {
       std::fclose(f);
     }

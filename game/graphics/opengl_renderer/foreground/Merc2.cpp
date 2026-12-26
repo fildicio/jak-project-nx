@@ -1,4 +1,5 @@
 #include "Merc2.h"
+#include "game/switch/log_paths.h"
 #include "game/graphics/opengl_renderer/GfxDrawStats.h"
 
 #include "common/global_profiler/GlobalProfiler.h"
@@ -645,8 +646,8 @@ void Merc2::handle_pc_model(const DmaTransfer& setup,
   // tells "black texture" from "black lighting". gk_dkgl_mercnotex.txt draws merc with
   // vertex lighting only (no texture) for the A/B.
   static const bool s_merc_notex =
-      std::fopen("sdmc:/switch/jak3/gk_dkgl_mercnotex.txt", "r") != nullptr ||
-      std::fopen("sdmc:/switch/jak2/gk_dkgl_mercnotex.txt", "r") != nullptr;
+      std::fopen(SWITCH_FLAG_PATH("jak3", "gk_dkgl_mercnotex.txt"), "r") != nullptr ||
+      std::fopen(SWITCH_FLAG_PATH("jak2", "gk_dkgl_mercnotex.txt"), "r") != nullptr;
   {
     static std::unordered_set<u64> s_probed;
     if (s_probed.size() < 600 && s_probed.insert(hash).second) {
@@ -698,8 +699,8 @@ void Merc2::handle_pc_model(const DmaTransfer& setup,
   // J18 periodic light log (AI-assisted): the probe above logs once per boot, so a car that
   // turns black later is never caught. gk_dkgl_merclog.txt = full lights every ~120 draws.
   static const bool s_merc_log =
-      std::fopen("sdmc:/switch/jak3/gk_dkgl_merclog.txt", "r") != nullptr ||
-      std::fopen("sdmc:/switch/jak2/gk_dkgl_merclog.txt", "r") != nullptr;
+      std::fopen(SWITCH_FLAG_PATH("jak3", "gk_dkgl_merclog.txt"), "r") != nullptr ||
+      std::fopen(SWITCH_FLAG_PATH("jak2", "gk_dkgl_merclog.txt"), "r") != nullptr;
   if (s_merc_log) {
     static std::unordered_map<u64, u32> s_calls;
     static u32 s_lines = 0;
@@ -1482,7 +1483,7 @@ void Merc2::do_draws(const Draw* draw_array,
     // ruins props turned flat orange/beige). Back to level 0 only, like before c155bb1b7;
     // gk_dkgl_mercmips.txt turns merc mips back on for A/B.
     static const bool s_merc_mips =
-        std::fopen("sdmc:/switch/jak2/gk_dkgl_mercmips.txt", "r") != nullptr;
+        std::fopen(SWITCH_FLAG_PATH("jak2", "gk_dkgl_mercmips.txt"), "r") != nullptr;
     bool use_mipmaps_for_filtering = s_merc_mips || render_state->version != GameVersion::Jak2;
 #else
     bool use_mipmaps_for_filtering = true;
@@ -1548,8 +1549,8 @@ void Merc2::do_draws(const Draw* draw_array,
       // J18 A/B (AI-assisted): neutral lights on all merc. Cars coloured with this flag ->
       // the game's light values are the bug; still black -> texture/GPU side.
       static const bool s_light_fix =
-          std::fopen("sdmc:/switch/jak3/gk_dkgl_merclightfix.txt", "r") != nullptr ||
-          std::fopen("sdmc:/switch/jak2/gk_dkgl_merclightfix.txt", "r") != nullptr;
+          std::fopen(SWITCH_FLAG_PATH("jak3", "gk_dkgl_merclightfix.txt"), "r") != nullptr ||
+          std::fopen(SWITCH_FLAG_PATH("jak2", "gk_dkgl_merclightfix.txt"), "r") != nullptr;
       if (s_light_fix) {
         set_uniform(uniforms.light_color[0], math::Vector4f(1.f, 1.f, 1.f, 1.f));
         set_uniform(uniforms.light_color[1], math::Vector4f(0.f, 0.f, 0.f, 1.f));
@@ -1578,8 +1579,8 @@ void Merc2::do_draws(const Draw* draw_array,
       // SD trip shows whether the black car is mid-fade (w1!=0) or in a plain dead-state draw.
       {
         static const bool s_fade_log =
-            std::fopen("sdmc:/switch/jak3/gk_dkgl_merclog.txt", "r") != nullptr ||
-            std::fopen("sdmc:/switch/jak2/gk_dkgl_merclog.txt", "r") != nullptr;
+            std::fopen(SWITCH_FLAG_PATH("jak3", "gk_dkgl_merclog.txt"), "r") != nullptr ||
+            std::fopen(SWITCH_FLAG_PATH("jak2", "gk_dkgl_merclog.txt"), "r") != nullptr;
         static std::unordered_map<u64, float> s_fade_seen;
         static u32 s_fade_lines = 0;
         if (s_fade_log && s_fade_lines < 1500) {

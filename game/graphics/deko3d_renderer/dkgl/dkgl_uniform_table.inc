@@ -261,6 +261,59 @@ inline constexpr UniformSlot kSlots_slow_time_vert[] = {
 inline constexpr UniformSlot kSlots_slow_time_frag[] = {
     {nullptr, 0, 0},
 };
+inline constexpr UniformSlot kSlots_tex_anim_jakx_vert[] = {
+    {"positions", 0, 64},
+    {"uvs", 64, 64},
+    {"rgba", 128, 16},
+};
+inline constexpr UniformSlot kSlots_tex_anim_jakx_frag[] = {
+    {"rgba", 0, 16},
+    {"enable_tex", 16, 16},
+    {"set_alpha", 32, 16},
+    {"tcc", 48, 16},
+    {"channel_scramble", 64, 16},
+    {"alpha_multiply", 80, 16},
+    {"alpha_ref", 96, 16},
+    {"minimum", 112, 16},
+    {"maximum", 128, 16},
+    {"slime_scroll", 144, 16},
+};
+inline constexpr UniformSlot kSlots_sprite_distort_jakx_vert[] = {
+    {"u_color", 0, 16},
+};
+inline constexpr UniformSlot kSlots_sprite_distort_jakx_frag[] = {
+    {"u_tex_y", 0, 16},
+    {"u_tex_scale", 16, 16},
+};
+inline constexpr UniformSlot kSlots_sprite_distort_instanced_jakx_vert[] = {
+    {"u_color", 0, 16},
+};
+inline constexpr UniformSlot kSlots_sprite_distort_instanced_jakx_frag[] = {
+    {"u_tex_y", 0, 16},
+    {"u_tex_scale", 16, 16},
+};
+inline constexpr UniformSlot kSlots_car_texture_layer_vert[] = {
+    {nullptr, 0, 0},
+};
+inline constexpr UniformSlot kSlots_car_texture_layer_frag[] = {
+    {"rgba", 0, 16},
+    {"alpha_scale", 16, 16},
+};
+inline constexpr UniformSlot kSlots_motion_blur_vert[] = {
+    {nullptr, 0, 0},
+};
+inline constexpr UniformSlot kSlots_motion_blur_frag[] = {
+    {"rect", 0, 16},
+    {"pixel", 16, 16},
+    {"blur_size", 32, 16},
+    {"amount", 48, 16},
+};
+inline constexpr UniformSlot kSlots_plain_texture_vert[] = {
+    {nullptr, 0, 0},
+};
+inline constexpr UniformSlot kSlots_plain_texture_frag[] = {
+    {nullptr, 0, 0},
+};
 
 inline constexpr ProgramUniformTable kProgramUniformTables[] = {
     { "ocean_common",
@@ -393,6 +446,36 @@ inline constexpr ProgramUniformTable kProgramUniformTables[] = {
           { kSlots_slow_time_vert, 1, 16 },
       // frag
           { kSlots_slow_time_frag, 0, 0 }, },
+    { "tex_anim_jakx",
+      // vert
+          { kSlots_tex_anim_jakx_vert, 3, 144 },
+      // frag
+          { kSlots_tex_anim_jakx_frag, 10, 160 }, },
+    { "sprite_distort_jakx",
+      // vert
+          { kSlots_sprite_distort_jakx_vert, 1, 16 },
+      // frag
+          { kSlots_sprite_distort_jakx_frag, 2, 32 }, },
+    { "sprite_distort_instanced_jakx",
+      // vert
+          { kSlots_sprite_distort_instanced_jakx_vert, 1, 16 },
+      // frag
+          { kSlots_sprite_distort_instanced_jakx_frag, 2, 32 }, },
+    { "car_texture_layer",
+      // vert
+          { kSlots_car_texture_layer_vert, 0, 0 },
+      // frag
+          { kSlots_car_texture_layer_frag, 2, 32 }, },
+    { "motion_blur",
+      // vert
+          { kSlots_motion_blur_vert, 0, 0 },
+      // frag
+          { kSlots_motion_blur_frag, 4, 64 }, },
+    { "plain_texture",
+      // vert
+          { kSlots_plain_texture_vert, 0, 0 },
+      // frag
+          { kSlots_plain_texture_frag, 0, 0 }, },
 };
 
 }  // namespace dkgl

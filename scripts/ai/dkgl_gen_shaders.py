@@ -36,7 +36,11 @@ PROGRAMS = ["ocean_common", "ocean_envmap", "ocean_envmap_haze",
             "sprite_distort",
             # FIX 138: BlitDisplays' end-of-frame effects through dkgl -- FullScreenTexDraw
             # (zoom-blur old/new composite + the color filter) and SlowTimeEffect.
-            "simple_texture", "slow_time"]
+            "simple_texture", "slow_time",
+            # Jak X (AI-assisted): the animator, distorter, car-texture, motion-blur and
+            # force-to-gpu programs its GL renderers select. Loaded only when the game is Jak X.
+            "tex_anim_jakx", "sprite_distort_jakx", "sprite_distort_instanced_jakx",
+            "car_texture_layer", "motion_blur", "plain_texture"]
 
 HEIGHT_SCALE = "1.0"        # jak1 (Shader.cpp)
 SCISSOR_HEIGHT = "448.0"    # jak1 (Shader.cpp)

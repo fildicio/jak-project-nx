@@ -1,4 +1,5 @@
 #include "game/graphics/deko3d_renderer/TFragmentDk.h"
+#include "game/graphics/deko3d_renderer/dk_jakx_buckets.h"
 
 // DK_HOST_REPLAY (R1, AI-assisted): test/test_dk_tfrag_replay.cpp compiles this file on the
 // Mac. The CPU half runs for real; the test defines the GPU helpers and the level lookup.
@@ -255,6 +256,19 @@ constexpr BucketPass kJak3Passes[20] = {
     {kJak3Lvl(jak3::BucketId::TFRAG_L0_ALPHA, jak3::BucketId::TFRAG_L1_ALPHA, 9),
      false, false, true, TK::TRANS, TK::TRANS},
 };
+// Jak X (AI-assisted), viewport 0: same shape as jak2 -- 6 NORMAL then 6 TRANS passes, table in
+// dk_jakx_buckets.h.
+constexpr std::array<BucketPass, 12> build_jakx_passes() {
+  std::array<BucketPass, 12> t{};
+  for (int i = 0; i < 12; i++) {
+    const auto& p = dkjakx::kTfragPasses[i];
+    const TK kind = p.alpha ? TK::TRANS : TK::NORMAL;
+    t[i] = {p.bucket, false, false, p.alpha, kind, kind};
+  }
+  return t;
+}
+constexpr auto kJakXPasses = build_jakx_passes();
+static_assert(kJakXPasses.size() == dkjakx::kTfragPasses.size());
 constexpr int kNumPasses = sizeof(kJak1Passes) / sizeof(kJak1Passes[0]);
 constexpr int kJak2NumPassesT = sizeof(kJak2Passes) / sizeof(kJak2Passes[0]);
 constexpr int kJak3NumPassesT = sizeof(kJak3Passes) / sizeof(kJak3Passes[0]);
@@ -266,6 +280,8 @@ constexpr int kMaxPasses = kMaxOf3(kNumPasses, kJak2NumPassesT, kJak3NumPassesT)
 // as dkgl_frame.cpp's s_bucket_ids).
 const BucketPass* s_passes = kJak1Passes;
 int s_pass_count = kNumPasses;
+int s_init_gs_qwc = 2;  // size of the DIRECT that opens a tfrag init (GL init_gs_set_qwc)
+bool s_viewport_offset = false;  // Jak X: GL shifts pc_camera by the viewport offset
 constexpr int kJak1LevelMax = 2;                // jak1 LEVEL_MAX (num_vis_to_copy)
 constexpr uint32_t kMaxDraws = 2500;            // keeps the frame cmd slice from overflowing
 constexpr int kTodColors = 8192;                // TFragment::TIME_OF_DAY_COLOR_COUNT
@@ -331,7 +347,7 @@ bool write_file(const char* path, const void* data, size_t n) {
 bool looks_like_tfrag_init(const DmaFollower& d) {
   return d.current_tag_vifcode0().kind == VifCode::Kind::NOP &&
          d.current_tag_vifcode1().kind == VifCode::Kind::DIRECT &&
-         d.current_tag_vifcode1().immediate == 2;
+         d.current_tag_vifcode1().immediate == s_init_gs_qwc;
 }
 
 // The game's visibility strings of this frame, one per level (see capture_fog_gen2; jak1: walk_bucket).
@@ -532,9 +548,17 @@ const FrameDraws& frame_draws() {
 // below), so s_vis_bucket < 0 = the jak1 path.
 static int s_occ_levels = 0;
 static int s_vis_bucket = -1;
+static int s_fog_levels = 0;  // vis packets in that bucket (jak x: more than the tfrag levels)
 
 void set_game(GameVersion v) {
-  if (v == GameVersion::Jak2) {
+  s_init_gs_qwc = v == GameVersion::JakX ? 5 : 2;
+  s_viewport_offset = v == GameVersion::JakX;
+  if (v == GameVersion::JakX) {
+    s_passes = kJakXPasses.data();
+    s_pass_count = (int)kJakXPasses.size();
+    s_occ_levels = dkjakx::kLevels;
+    s_vis_bucket = dkjakx::kVisBucket;
+  } else if (v == GameVersion::Jak2) {
     s_passes = kJak2Passes;
     s_pass_count = kJak2NumPassesT;
     s_occ_levels = 6;                              // jak2::LEVEL_MAX
@@ -550,10 +574,15 @@ void set_game(GameVersion v) {
     s_occ_levels = 0;
     s_vis_bucket = -1;
   }
+  s_fog_levels = v == GameVersion::JakX ? dkjakx::kPrisLevels : s_occ_levels;
 }
 
 int pass_count() {
   return s_pass_count;
+}
+
+int pass_bucket(int pass) {
+  return pass >= 0 && pass < s_pass_count ? s_passes[pass].bucket : -1;
 }
 
 void fill_draw_state(DrawMode m, DrawCmd* c) {
@@ -591,14 +620,14 @@ static void capture_fog_gen2(const void* data, uint32_t buckets_base) {
   }
   DmaFollower d(data, buckets_base + 16 * s_vis_bucket);
   d.read_and_advance();  // the bucket's own NEXT (size 0)
-  for (int i = 0; i < s_occ_levels && !d.ended(); i++) {
+  for (int i = 0; i < s_fog_levels && !d.ended(); i++) {
     auto p = d.read_and_advance();
     if (p.vifcode1().kind != VifCode::Kind::PC_PORT) {
       break;  // same stop as VisDataHandler::render
     }
     const u32 vif0 = p.vif0();
     memcpy(s_fog, &vif0, 4);
-    if (p.size_bytes == 128 * 16) {
+    if (i < s_occ_levels && p.size_bytes == 128 * 16) {
       memcpy(s_occ[i], p.data, 128 * 16);
       s_occ_valid[i] = true;
     }
@@ -770,6 +799,9 @@ void build_frame(Loader* loader) {
     memcpy(cp.camera, cam.camera, sizeof(cp.camera));
     const auto pcm = make_new_cam_mat(cam.rot, cam.perspective, cam.fog.x(), cam.hvdf_off.z());
     memcpy(cp.pc_camera, pcm.data(), sizeof(cp.pc_camera));
+    if (s_viewport_offset) {
+      dkjakx::apply_viewport_offset(cp.pc_camera, cam.hvdf_off.x(), cam.hvdf_off.y());
+    }
     cp.hvdf_off = cam.hvdf_off;
     cp.trans = cam.trans;
     cp.fog = cam.fog;

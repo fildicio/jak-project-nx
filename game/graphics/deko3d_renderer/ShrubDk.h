@@ -5,6 +5,7 @@
 #include <cstdint>
 
 #include "game/graphics/deko3d_renderer/TFragmentDk.h"
+#include "game/graphics/deko3d_renderer/dk_jakx_buckets.h"
 #include "game/graphics/opengl_renderer/buckets.h"  // jak2::BucketId (§7.2 phase 1 tables)
 
 struct TfragPcPortData;
@@ -48,6 +49,9 @@ inline constexpr int kJak3Buckets[10] = {
     jak3_lvl(jak3::BucketId::SHRUB_L0_SHRUB, jak3::BucketId::SHRUB_L1_SHRUB, 9),
 };
 inline constexpr int kJak3NumPasses = 10;
+// Jak X (AI-assisted): shrub-l{0..5}-shrub-vp0, jak2 DMA shape.
+inline constexpr auto& kJakXBuckets = dkjakx::kShrubBuckets;
+inline constexpr int kJakXNumPasses = dkjakx::kLevels;
 inline constexpr int kMaxPasses = kJak3NumPasses;  // capture arrays sized for any game (10)
 
 // T70: read both shrub buckets (same reads as GL Shrub::render, jak1: no proto-vis mask).
@@ -71,6 +75,8 @@ void record_world(int fb_w, int fb_h);
 void set_game(GameVersion v);
 // Capture passes of the active game (jak1: 2, jak2: 6).
 int pass_count();
+// The GL bucket id of pass `pass` of the active game.
+int pass_bucket(int pass);
 // Switch only: record one pass's draws at its GL bucket position (jak2 split).
 void record_pass(int range, int fb_w, int fb_h);
 

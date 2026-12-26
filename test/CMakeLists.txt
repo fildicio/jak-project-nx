@@ -14,6 +14,7 @@ add_executable(goalc-test
         ${CMAKE_CURRENT_LIST_DIR}/test_jakx_port.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_jakx_graphics.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_jakx_kernel.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/test_dk_jakx_buckets.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_emitter_x86.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_emitter_avx.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_emitter_neon.cpp

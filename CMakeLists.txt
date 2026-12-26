@@ -41,9 +41,14 @@ endif()
 # changes for them. The define drives game/main.cpp's game selection and FileUtil.cpp's
 # Switch-side executable-path resolution, so each game's install at sdmc:/switch/<game>/ is
 # fully self-contained (own data/, saves and logs).
-set(SWITCH_GAME "" CACHE STRING "Game the Switch NRO boots (jak1/jak2/jak3); empty = legacy jak1 paths")
+set(SWITCH_GAME "" CACHE STRING "Game the Switch NRO boots (jak1/jak2/jak3/jakx); empty = legacy jak1 paths")
 if(SWITCH_GAME)
     add_compile_definitions(SWITCH_GAME_NAME="${SWITCH_GAME}")
+    # Jak X (AI-assisted): its build must never touch the other games' SD folders, see
+    # SWITCH_FLAG_PATH in game/switch/log_paths.h (the preprocessor can't compare strings).
+    if(SWITCH_GAME STREQUAL "jakx")
+        add_compile_definitions(SWITCH_GAME_IS_JAKX=1)
+    endif()
 endif()
 message(STATUS "Switch game: ${SWITCH_GAME}")
 

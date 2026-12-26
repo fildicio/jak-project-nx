@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "game/graphics/deko3d_renderer/dkgl/dkgl_gl_enums.h"
+#include "game/switch/log_paths.h"
 #include "game/graphics/deko3d_renderer/dkgl/dkgl_state.h"
 #include "game/switch/run_log.h"  // #J12: blit probe logs (host-safe no-op off Switch)
 #include "common/versions/versions.h"  // FIX 136: game_version_names
@@ -897,7 +898,7 @@ u32 texture_sampler_combo(u32 unit, u32 gl_id) {
   }
   // Horizon A/B (AI-assisted): gk_dkgl_nomip.txt samples level 0 only (DkMipFilter_None),
   // to test whether the ocean's small mips are black on hardware.
-  static const bool s_no_mip = std::fopen("sdmc:/switch/jak1/gk_dkgl_nomip.txt", "r") != nullptr;
+  static const bool s_no_mip = std::fopen(SWITCH_FLAG_PATH("jak1", "gk_dkgl_nomip.txt"), "r") != nullptr;
   if (!s_no_mip &&
       (min_filter == gl::LINEAR_MIPMAP_LINEAR || min_filter == gl::NEAREST_MIPMAP_LINEAR)) {
     combo |= 4;  // mip_linear

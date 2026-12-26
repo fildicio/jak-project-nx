@@ -85,6 +85,9 @@ int s_pass_count = dktie::kNumPasses;
 int s_ranges_per_pass = dktie::kRangesPerPass;
 bool s_jak2_style = false;
 bool s_jak3 = false;
+// Jak X: no per-frame tie setup (the bucket starts with the pc data, GL Tie3.cpp) and GL
+// shifts pc_camera by the viewport offset.
+bool s_jakx = false;
 Captured s_cap[dktie::kMaxPasses];
 dktf::FrameDraws s_frame;
 
@@ -98,15 +101,17 @@ bool walk_bucket(const void* data, uint32_t slot, uint32_t next, Captured* out) 
   if (d.current_tag_offset() == next) {
     return false;
   }
-  auto gs_test = d.read_and_advance();
-  if (gs_test.size_bytes != 160) {
-    d.read_and_advance();  // tie consts (9 qw)
-  }
-  d.read_and_advance();  // mscalf
-  d.read_and_advance();  // row
-  auto nx = d.read_and_advance();
-  if (nx.size_bytes == 32) {
-    d.read_and_advance();
+  if (!s_jakx) {
+    auto gs_test = d.read_and_advance();
+    if (gs_test.size_bytes != 160) {
+      d.read_and_advance();  // tie consts (9 qw)
+    }
+    d.read_and_advance();  // mscalf
+    d.read_and_advance();  // row
+    auto nx = d.read_and_advance();
+    if (nx.size_bytes == 32) {
+      d.read_and_advance();
+    }
   }
   auto pc = d.read_and_advance();
   if (pc.size_bytes != sizeof(TfragPcPortData)) {
@@ -402,6 +407,9 @@ void build_frame(Loader* loader) {
     memcpy(cp.camera, cam.camera, sizeof(cp.camera));
     const auto pcm = make_new_cam_mat(cam.rot, cam.perspective, cam.fog.x(), cam.hvdf_off.z());
     memcpy(cp.pc_camera, pcm.data(), sizeof(cp.pc_camera));
+    if (s_jakx) {
+      dkjakx::apply_viewport_offset(cp.pc_camera, cam.hvdf_off.x(), cam.hvdf_off.y());
+    }
     cp.hvdf_off = cam.hvdf_off;
     cp.trans = cam.trans;
     cp.fog = cam.fog;
@@ -676,9 +684,13 @@ void build_frame(Loader* loader) {
 void set_game(GameVersion v) {
   // J3: jak3 shares jak2's DMA shape (proto-vis packet, /128 envmap tint, no CALL head),
   // so s_jak2_style covers both; s_jak3 adds the alpha/water tie buckets (6 record slots).
-  s_jak2_style = v == GameVersion::Jak2 || v == GameVersion::Jak3;
+  s_jak2_style = v == GameVersion::Jak2 || v == GameVersion::Jak3 || v == GameVersion::JakX;
   s_jak3 = v == GameVersion::Jak3;
-  if (s_jak3) {
+  s_jakx = v == GameVersion::JakX;
+  if (s_jakx) {
+    s_buckets = kJakXBuckets.data();
+    s_pass_count = kJakXNumPasses;
+  } else if (s_jak3) {
     s_buckets = kJak3Buckets;
     s_pass_count = kJak3NumPasses;
   } else if (v == GameVersion::Jak2) {
@@ -693,6 +705,10 @@ void set_game(GameVersion v) {
 
 int pass_count() {
   return s_pass_count;
+}
+
+int pass_bucket(int pass) {
+  return pass >= 0 && pass < s_pass_count ? s_buckets[pass] : -1;
 }
 
 int ranges_per_pass() {

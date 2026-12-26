@@ -9,6 +9,7 @@
 #endif
 
 #include "game/graphics/opengl_renderer/loader/loader_chunks.h"
+#include "game/switch/log_paths.h"
 #include "LoaderStages.h"
 #include "game/runtime.h"  // g_game_version (jak2-only dk BCn path)
 
@@ -766,7 +767,8 @@ void decode_level_bcn_to_rgba(tfrag3::Level& level) {
   // decode for a hardware A/B (the upload path then sees RGBA and skips the BCn
   // branch, so the A/B is now safe -- see the FIX 154 note in CLINE_HANDOFF.md).
   if (dkdev::is_up() &&
-      (g_game_version == GameVersion::Jak2 || g_game_version == GameVersion::Jak3)) {
+      (g_game_version == GameVersion::Jak2 || g_game_version == GameVersion::Jak3 ||
+       g_game_version == GameVersion::JakX)) {  // Jak X (AI-assisted): same as jak3
     static bool s_jak3_reported = false;
     if (!s_jak3_reported && g_game_version == GameVersion::Jak3) {
       s_jak3_reported = true;
@@ -1058,7 +1060,8 @@ u64 add_texture(TexturePool& pool, const tfrag3::Texture& tex, bool is_common) {
       const u64 blocks = u64((tex.w + 3) / 4) * ((tex.h + 3) / 4);
       const u64 bytes0 = blocks * (is_bc1 ? 8 : 16);
       const bool dk_bcn_game = g_game_version == GameVersion::Jak2 ||
-                               g_game_version == GameVersion::Jak3;  // FIX 154: jak3 too
+                               g_game_version == GameVersion::Jak3 ||  // FIX 154: jak3 too
+                               g_game_version == GameVersion::JakX;
       // AI-assisted (jak2 mountain checkerboard, HW 2026-11-11): deko3d 0.5.0 mis-handles
       // block-compressed images exactly 32 px tall and >= 32 px wide (32x32, 64x32, 128x32:
       // the GPU samples them as black/white blocks, and the mip chain overwrites level 0).
@@ -1075,13 +1078,14 @@ u64 add_texture(TexturePool& pool, const tfrag3::Texture& tex, bool is_common) {
       // upload_rgba8_mipped also regenerates the far LODs the clamp removed.
       // gk_dk_noh64decode.txt = keep 64-tall BCn (A/B back to the broken baseline).
       static const bool s_no_h64decode =
-          access("sdmc:/switch/jak3/gk_dk_noh64decode.txt", F_OK) == 0 ||
-          access("sdmc:/switch/jak2/gk_dk_noh64decode.txt", F_OK) == 0;
+          access(SWITCH_FLAG_PATH("jak3", "gk_dk_noh64decode.txt"), F_OK) == 0 ||
+          access(SWITCH_FLAG_PATH("jak2", "gk_dk_noh64decode.txt"), F_OK) == 0;
       // FIX 175 (AI-assisted, jak3 GPU perf): the "32 px tall" bug was deko3d's level-0 tile size,
       // fixed in third-party/deko3d patch 3, so jak3 keeps these textures compressed with their
       // whole mip chain (4x less texture memory traffic). gk_dk_bcndecode.txt = old decode path.
-      static const bool s_keep_bcn = g_game_version == GameVersion::Jak3 &&
-                                     access("sdmc:/switch/jak3/gk_dk_bcndecode.txt", F_OK) != 0;
+      static const bool s_keep_bcn = (g_game_version == GameVersion::Jak3 ||
+                                      g_game_version == GameVersion::JakX) &&
+                                     access(SWITCH_FLAG_PATH("jak3", "gk_dk_bcndecode.txt"), F_OK) != 0;
       static bool s_keep_reported = false;
       if (!s_keep_reported) {
         s_keep_reported = true;

@@ -40,7 +40,7 @@ from tkinter import filedialog, messagebox, ttk
 
 import tkinter as tk
 
-GAMES = ("jak1", "jak2", "jak3")
+GAMES = ("jak1", "jak2", "jak3", "jakx")
 SCRIPT_PATH = Path(__file__).resolve()
 REPO_ROOT = SCRIPT_PATH.parents[2]
 SETTINGS_FILE = Path.home() / ".opengoal-switch-extractor.json"

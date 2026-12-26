@@ -306,30 +306,12 @@
 ;;;; game options
 ;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;;
 
+;; AI-assisted (user decision 2026-11-24): the user's own card is English + Italian only, for text,
+;; subtitles and voices. Same rule as jak1-3; upstream's full list is in git history.
 (define *language-options-pc*
   (new 'static 'boxed-array :type int16
     (pc-language english)
-    (pc-language uk-english)
-    (pc-language french)
-    (pc-language german)
-    (pc-language spanish)
     (pc-language italian)
-    (pc-language russian)
-    (pc-language portuguese)
-    (pc-language finnish)
-    (pc-language swedish)
-    (pc-language danish)
-    (pc-language norwegian)
-    (pc-language dutch)
-    (pc-language br-portuguese)
-    (pc-language hungarian)
-    (pc-language catalan)
-    (pc-language icelandic)
-    (pc-language polish)
-    (pc-language lithuanian)
-    (pc-language czech)
-    (pc-language croatian)
-    (pc-language galician)
     )
   )
 
@@ -378,10 +360,10 @@
       )
     (static-menu-pc-carousel-option lobby-audio-language language-audio
       :desc menu2-desc-audio-language
-      :count 5
-      :get (the int (get-game-language *pc-settings*))
-      :label (menu-pc-language-name (the pc-language index))
-      :set (set-game-language! *pc-settings* (the language-enum index))
+      :count (-> *language-options-pc* length)
+      :get (menu-pc-array-index *language-options-pc* (the int (get-game-language *pc-settings*)))
+      :label (menu-pc-language-name (the pc-language (-> *language-options-pc* index)))
+      :set (set-game-language! *pc-settings* (the language-enum (-> *language-options-pc* index)))
       )
     (static-menu-pc-bool-option menu2-discord-rpc discord-rpc
       :desc menu2-desc-discord-rpc

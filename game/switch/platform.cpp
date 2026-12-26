@@ -949,7 +949,7 @@ static bool s_net_send_all(int fd, const unsigned char* p, size_t n) {
 static void s_sd_write_frame(unsigned w, unsigned h, const void* rgba) {
   static unsigned s_sd_grab_n = 0;
   char path[64];
-  snprintf(path, sizeof(path), "sdmc:/switch/jak2/dk_grab_%03u.gkfr", s_sd_grab_n++);
+  snprintf(path, sizeof(path), SWITCH_FLAG_PATH("jak2", "dk_grab_%03u.gkfr"), s_sd_grab_n++);
   int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
   if (fd < 0) {
     switch_run_logf("[grab] open %s failed errno=%d", path, errno);

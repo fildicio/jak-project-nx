@@ -27,6 +27,7 @@
 #if defined(__SWITCH__)
 
 #include "game/graphics/deko3d_renderer/dk_texture_gpu.h"
+#include "game/switch/log_paths.h"
 
 #include <deko3d.h>
 #include <string.h>
@@ -552,8 +553,8 @@ uint32_t upload_bcn_mipped(dktex::Fmt fmt, uint32_t w, uint32_t h, const uint8_t
   // 64x64 / 128x64 car textures sampled black up close and fine far away. Stop the chain
   // before that level. gk_dk_nobcn32clamp.txt = old behaviour for A/B.
   static const bool s_no_clamp =
-      std::fopen("sdmc:/switch/jak3/gk_dk_nobcn32clamp.txt", "r") != nullptr ||
-      std::fopen("sdmc:/switch/jak2/gk_dk_nobcn32clamp.txt", "r") != nullptr;
+      std::fopen(SWITCH_FLAG_PATH("jak3", "gk_dk_nobcn32clamp.txt"), "r") != nullptr ||
+      std::fopen(SWITCH_FLAG_PATH("jak2", "gk_dk_nobcn32clamp.txt"), "r") != nullptr;
   uint32_t lvl_w[16], lvl_h[16], lvl_bytes[16];
   uint32_t levels = 0;
   for (uint32_t i = 0; i < mip_n && i < 16; i++) {

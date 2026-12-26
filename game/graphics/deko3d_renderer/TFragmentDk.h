@@ -138,6 +138,8 @@ void record_world(int fb_w, int fb_h);
 void set_game(GameVersion v);
 // Capture passes of the active game (jak1: 8, jak2: 12, jak3: 20). DrawCmd::range indexes these.
 int pass_count();
+// The GL bucket id of capture pass `pass` of the active game.
+int pass_bucket(int pass);
 // Switch only: record just one range's draws at its GL bucket position. jak1 keeps using
 // record_world (one call, whole list); record_jak2_dkgl interleaves the record_pass calls
 // with the dkgl merc buckets.

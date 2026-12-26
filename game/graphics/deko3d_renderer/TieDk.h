@@ -6,6 +6,7 @@
 #include <cstdint>
 
 #include "game/graphics/deko3d_renderer/TFragmentDk.h"
+#include "game/graphics/deko3d_renderer/dk_jakx_buckets.h"
 #include "game/graphics/opengl_renderer/buckets.h"  // jak2::BucketId (§7.2 phase 1 tables)
 
 struct TfragPcPortData;
@@ -50,6 +51,10 @@ inline constexpr int kJak3Buckets[10] = {
     jak3_lvl(jak3::BucketId::TIE_L0_TFRAG, jak3::BucketId::TIE_L1_TFRAG, 9),
 };
 inline constexpr int kJak3NumPasses = 10;
+// Jak X (AI-assisted): tie-l{0..5}-tfrag-vp0. Two record ranges per pass, like jak2 (NORMAL at
+// TIE, envmap at ETIE); the alpha / water categories are drawn by dkgl.
+inline constexpr auto& kJakXBuckets = dkjakx::kTieBuckets;
+inline constexpr int kJakXNumPasses = dkjakx::kLevels;
 // jak2 draws the envmap categories from the separate ETIE_L{n}_TFRAG bucket (GL
 // Tie3AnotherCategory reuses this pass's camera), so each pass has TWO record ranges:
 // 2*pass = NORMAL + wind (at TIE_L{n}), 2*pass + 1 = envmap base + shine (at ETIE_L{n}).
@@ -88,6 +93,8 @@ void record_world(int fb_w, int fb_h);
 void set_game(GameVersion v);
 // Capture passes of the active game (jak1: 2, jak2: 6, jak3: 10).
 int pass_count();
+// The GL bucket id of pass `pass` of the active game.
+int pass_bucket(int pass);
 // Record ranges per pass of the active game (jak1/jak2: 2, jak3: 6 -- see above).
 int ranges_per_pass();
 // Record ranges of the active game: jak1 = kNumPasses, jak2 = 2 per pass, jak3 = 6 per pass.

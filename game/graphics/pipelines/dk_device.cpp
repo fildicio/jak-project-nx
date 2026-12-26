@@ -593,7 +593,11 @@ bool init(int fb_width, int fb_height) {
   lm.flags = DkImageFlags_UsageRender | DkImageFlags_UsagePresent | DkImageFlags_Usage2DEngine;
   {
     bool no_comp = false;
+#ifdef SWITCH_GAME_IS_JAKX
+    static const char* const kGames[] = {"jakx"};  // never the trilogy's folders
+#else
     static const char* const kGames[] = {"jak1", "jak2", "jak3"};
+#endif
     for (const char* g : kGames) {
       char path[96];
       snprintf(path, sizeof(path), "sdmc:/switch/%s/gk_dk_nofbcomp.txt", g);

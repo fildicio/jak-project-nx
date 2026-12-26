@@ -3,6 +3,7 @@
 #include "common/common_types.h"
 #include "common/goal_constants.h"
 #include "common/symbols.h"
+#include "common/util/Timer.h"
 
 #include "game/kernel/common/fileio.h"
 #include "game/kernel/common/klink.h"
@@ -13,6 +14,9 @@
 #include "game/kernel/jakx/kmalloc.h"
 #include "game/kernel/jakx/kscheme.h"
 #include "game/mips2c/mips2c_table.h"
+#ifdef __SWITCH__
+#include "game/switch/run_log.h"
+#endif
 
 #include "fmt/format.h"
 
@@ -908,7 +912,24 @@ u32 link_busy() {
 void link_reset() {
   saved_link_control.m_busy = 0;
 }
+namespace {
+// FIX 204 (AI-assisted, as jak3): name the objects whose linking alone costs a visible part of a
+// frame.
+struct SlowLinkLog {
+  Timer timer;
+  ~SlowLinkLog() {
+#ifdef __SWITCH__
+    if (timer.getMs() > 8.0) {
+      switch_run_logf("[goal] slow link: %s %.1f ms", saved_link_control.m_object_name,
+                      timer.getMs());
+    }
+#endif
+  }
+};
+}  // namespace
+
 uint64_t link_begin(u64* args) {
+  SlowLinkLog slow_link;
   saved_link_control.jakx_begin(Ptr<u8>(args[0]), Ptr<char>(args[1]).c(), args[2],
                                 Ptr<kheapinfo>(args[3]), args[4]);
   auto work_result = saved_link_control.jakx_work();
@@ -920,6 +941,7 @@ uint64_t link_begin(u64* args) {
   return work_result != 0;
 }
 uint64_t link_resume() {
+  SlowLinkLog slow_link;
   auto work_result = saved_link_control.jakx_work();
   if (work_result) {
     // called from goal

@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # (AI-assisted) Make the installable home-screen launchers (NSP) for Jak 1/2/3 with CPU cores 0-3 allowed.
 #
-#   KEYS=/path/to/prod.keys HACBREWPACK=/path/to/hacbrewpack scripts/switch/make_forwarder_nsp.sh [outdir]
+#   KEYS=/path/to/prod.keys HACBREWPACK=/path/to/hacbrewpack scripts/switch/make_forwarder_nsp.sh [outdir] [jak1|jak2|jak3|jakx ...]
+#
+# Without game names: jak1, jak2 and jak3. Name games to build only those (e.g. ... jakx).
 #
 # The NSP only holds a small launcher (scripts/switch/forwarder, nx-hbloader 82b9512 + JAK changes) that starts
 # sdmc:/switch/jakN/<game>.nro, so game updates never need a new NSP. No game data and no keys go into it.
@@ -10,7 +12,15 @@
 # (0589C456EB869000 / 056600FFF1156000 / 052E968CF0489000), even after reinstalling.
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
-OUT="${1:-$ROOT/nsp}"
+OUT="$ROOT/nsp"
+GAMES=()
+for arg in "$@"; do
+  case "$arg" in
+    jak1|jak2|jak3|jakx) GAMES+=("$arg") ;;
+    *) OUT="$arg" ;;
+  esac
+done
+[[ ${#GAMES[@]} -gt 0 ]] || GAMES=(jak1 jak2 jak3)
 IMAGE=devkitpro/devkita64:latest
 [[ -f "${KEYS:-}" ]] || { echo "set KEYS=" >&2; exit 1; }
 [[ -x "${HACBREWPACK:-}" ]] || { echo "set HACBREWPACK=" >&2; exit 1; }
@@ -39,7 +49,9 @@ for c in d["kernel_capabilities"]:
         c["value"] = 1
 json.dump(d, open(out, "w"))
 PY
-  cp "$ROOT/game/switch/gk-cover-$game.jpg" "$w/control/icon_AmericanEnglish.dat"
+  local icon="$ROOT/game/switch/gk-cover-$game.jpg"
+  [[ -f "$icon" ]] || icon="$ROOT/game/switch/gk-icon.jpg"  # no jakx box art yet (placeholder)
+  cp "$icon" "$w/control/icon_AmericanEnglish.dat"
   docker run --rm --memory 2g -v "$w:/w" -e "T=$title" -e "N=$nro" -e "L=${nro%/*}/launcher_log.txt" "$IMAGE" bash -euc '
     cd /w/src
     make RELEASE=1 DEFINES="-DDEFAULT_NRO=\\\"$N\\\" -DLOG_FILE=\\\"$L\\\"" >/w/make.log 2>&1 || { tail -30 /w/make.log; exit 1; }
@@ -65,9 +77,15 @@ PY
 }
 
 pids=()
-make_one jak1 0589C457EB868000 sdmc:/switch/jak1/jak1.nro "Jak and Daxter" & pids+=($!)
-make_one jak2 056600FEF1158000 sdmc:/switch/jak2/jak2.nro "Jak II" & pids+=($!)
-make_one jak3 052E968DF048A000 sdmc:/switch/jak3/gk.nro "Jak 3" & pids+=($!)
+for game in "${GAMES[@]}"; do
+  case "$game" in
+    jak1) make_one jak1 0589C457EB868000 sdmc:/switch/jak1/jak1.nro "Jak and Daxter" & ;;
+    jak2) make_one jak2 056600FEF1158000 sdmc:/switch/jak2/jak2.nro "Jak II" & ;;
+    jak3) make_one jak3 052E968DF048A000 sdmc:/switch/jak3/gk.nro "Jak 3" & ;;
+    jakx) make_one jakx 05E1C7A9F0B2A000 sdmc:/switch/jakx/gk.nro "Jak X" & ;;
+  esac
+  pids+=($!)
+done
 rc=0
 for p in "${pids[@]}"; do wait "$p" || rc=1; done
 exit $rc

@@ -12,6 +12,7 @@
 
 #include "common/dma/dma_chain_read.h"  // DmaFollower (AnimFn / GlowFn)
 
+#include "game/graphics/deko3d_renderer/dk_jakx_buckets.h"
 #include "game/graphics/opengl_renderer/buckets.h"  // jak2::BucketId (phase 1 walk)
 
 enum class GameVersion : int;  // common/versions/versions.h (J3 set_game corner-order pick)
@@ -115,6 +116,11 @@ inline constexpr int kJak3TexBuckets[71] = {
     (int)jak3::BucketId::TEX_HUD_PRIS2,                                    // 580
 };
 inline constexpr int kJak3SpriteBucket = (int)jak3::BucketId::PARTICLES;  // 570
+
+// Jak X (AI-assisted), single player: every TextureUploadHandler bucket, and the viewport 0
+// particles. Layout differences from jak2 are picked by set_game.
+inline constexpr auto& kJakXTexBuckets = dkjakx::kTexBuckets;
+inline constexpr int kJakXSpriteBucket = dkjakx::kSpriteBucket;
 
 // std140 mirror of sprite3.vert.glsl SpriteVert (vertex binding 7).
 struct SpriteVertParams {

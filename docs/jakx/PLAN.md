@@ -15,6 +15,13 @@ Roles: Claude Opus = architect, reviewer, tester. Sonnet 5.6 = coder. Qwen is no
 3. Every new piece of code gets a gtest in `test/` that fails without the change.
 4. No new native deko3d renderer. New effects go through dkgl.
 5. No commit without the reviewer's test run. Nothing goes to the SD card without the user's OK.
+6. SD card (user decision 2026-12-26): the Jak 1-3 builds on the card stay untouched. Jak X lives only
+   in `/switch/jakx` with its own launcher, and a Jak X NRO may not contain a path of another game.
+7. Jak X uses the 4th CPU core like Jak 3 (`thread_plan.h`: the loader runs there). Moving more work
+   to it is decided from hardware numbers.
+8. The user's card build is English + Italian only (text, subtitles, voices): `lobby-menu-data-pc.gc`.
+   The 170 port-only menu strings have no Italian yet and fall back to English.
+9. First deploy (user OK 2026-12-26): only after batches 7 AND 8 are done and every check passes.
 
 ## Skipped on purpose
 - FR3 format change (Hfrag buckets, #4494): keeps our FR3 v44, so Jak 1-3 need no re-extract.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the OpenGOAL runtime as a Nintendo Switch NRO.
-# SWITCH_GAME (default jak1) bakes in which game the NRO boots -- pass jak2 for Jak II.
+# SWITCH_GAME (default jak1) bakes in which game the NRO boots -- pass jak2 for Jak II, jak3, or jakx.
 # Each game must be packaged into its own sdmc:/switch/<game>/ folder (package-switch.sh).
 set -euo pipefail
 
