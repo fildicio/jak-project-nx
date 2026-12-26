@@ -11,6 +11,8 @@
 #include "game/graphics/opengl_renderer/loader/loader_chunks.h"
 #include "game/switch/log_paths.h"
 #include "LoaderStages.h"
+
+#include "tex_share.h"
 #include "game/runtime.h"  // g_game_version (jak2-only dk BCn path)
 
 #include "Loader.h"
@@ -847,6 +849,11 @@ void hash_level_textures(tfrag3::Level& level) {
     h = dedup_hash_bytes(h, (const u8*)tex.data.data(), tex.data.size() * sizeof(u32));
     h = dedup_hash_bytes(h, tex.bcn_data.data(), tex.bcn_data.size());
     h = dedup_hash_bytes(h, (const u8*)tex.mip_offsets.data(), tex.mip_offsets.size() * sizeof(u32));
+    // Jak X (AI-assisted): the car panels the game paints must not share one texture
+    if (const u64 key = tex_share::hash_key(g_game_version == GameVersion::JakX, tex.debug_name,
+                                            tex.combo_id)) {
+      h = dedup_mix(h, key);
+    }
     tex.pc_dedup_hash = h | 1;  // never 0 ("not hashed")
   }
 }
@@ -1361,6 +1368,8 @@ class TextureLoaderStage : public LoaderStage {
             // without it (same pixels, same combo id - one per renderer); the f103
             // check required matching flags and rejected ~95% of real duplicates.
             if (first.w == tex.w && first.h == tex.h && first.format == tex.format &&
+                tex_share::can_share(g_game_version == GameVersion::JakX, first.debug_name,
+                                     first.combo_id, tex.debug_name, tex.combo_id) &&
                 first.data == tex.data &&
                 first.bcn_data == tex.bcn_data && first.mip_offsets == tex.mip_offsets) {
               const GLuint shared = ld.textures[hit->second];

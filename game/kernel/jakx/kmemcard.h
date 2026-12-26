@@ -32,6 +32,7 @@ struct McSlotInfo {
 static_assert(sizeof(McSlotInfo) == 0x1ac, "McSlotInfo size");
 
 void kmemcard_init_globals();
+u32 kmemcard_status_scans();  // times MC_get_status had to read the save folder
 void MC_run();
 u32 MC_check_result();
 void MC_get_status(s32 card_idx, Ptr<McSlotInfo> info);

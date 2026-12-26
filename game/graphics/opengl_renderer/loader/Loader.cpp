@@ -13,6 +13,7 @@
 #include "game/graphics/opengl_renderer/loader/LoaderStages.h"
 #include "game/graphics/opengl_renderer/loader/level_neighbors.h"
 #include "game/graphics/opengl_renderer/loader/loader_request.h"
+#include "game/graphics/opengl_renderer/loader/track_parts.h"
 
 // FIX 55 (AI-assisted): for switch_diag_enabled(), which gates the gpu probe. Off-Switch this
 // header supplies an always-true stub, so the gate is inert on host builds.
@@ -26,6 +27,7 @@
 #include "game/switch/imgui_stub.h"
 #include <unistd.h>
 #include "game/graphics/deko3d_renderer/HfragDk.h"         // FIX 200: on_level_unload
+#include "game/graphics/deko3d_renderer/dk_limits.h"
 #include "game/graphics/deko3d_renderer/dk_texture_gpu.h"  // T87: dktexgpu::release
 #include "game/graphics/pipelines/dk_device.h"             // T87: dkdev::is_up
 #else
@@ -237,9 +239,28 @@ void Loader::debug_print_loaded_levels() {
  * If the loader is not busy, it will begin loading the level.
  * This should be called on every frame.
  */
-void Loader::set_want_levels(const std::vector<std::string>& levels) {
-  std::unique_lock<std::mutex> lk(m_loader_mutex);
+void Loader::set_want_levels(const std::vector<std::string>& game_levels) {
+  // Jak X names a level when it starts reading it, before anything proves that a graphics file
+  // exists. A missing file would stop the loader thread.
+  std::unique_lock<std::mutex> lk(m_loader_mutex);  // before the copy: may be m_desired_levels
+  std::vector<std::string> levels = game_levels;
+  if (m_game_version == GameVersion::JakX) {
+    std::erase_if(levels, [&](const std::string& name) {
+      const auto [it, added] = m_file_exists.try_emplace(name, false);
+      if (added) {
+        it->second = fs::exists(m_base_path / fmt::format("{}.fr3", name));
+      }
+      return !it->second;
+    });
+  }
   m_desired_levels = levels;
+  if (m_game_version == GameVersion::JakX) {
+    if (request_jakx_locked(levels)) {
+      lk.unlock();
+      m_loader_cv.notify_all();
+    }
+    return;
+  }
 
 #ifdef __SWITCH__
   // ---- FIX 76 (AI-assisted): area prefetch bookkeeping ----
@@ -517,6 +538,93 @@ void Loader::set_want_levels(const std::vector<std::string>& levels) {
   }
 }
 
+/*!
+ * Jak X (AI-assisted): pick the next file for the loader thread (the 4th core on Switch). See
+ * track_parts.h. It may read one level while the one before is still going to the GPU, so it does not
+ * sit idle for that second. Returns true if there is something to read. m_loader_mutex held.
+ */
+bool Loader::request_jakx_locked(const std::vector<std::string>& held) {
+  const auto now = std::chrono::steady_clock::now();
+  if (m_prev_desired_levels != held) {
+    m_prev_desired_levels = held;
+    m_wants_stable_since = now;
+  }
+  for (const auto& name : held) {
+    m_prefetch_resident.erase(name);
+    m_prefetch_retired.erase(name);
+  }
+  // parts of a track we left are ordinary unused levels again
+  auto left = [&](const std::string& name) { return !track_parts::on_held_track(held, name); };
+  std::erase_if(m_prefetch_resident, left);
+  std::erase_if(m_prefetch_retired, left);
+
+  if (!m_level_to_load.empty() || !m_file_in_flight.empty()) {
+    return false;  // the loader thread is busy
+  }
+  auto wanted = [&](const std::string& name) {
+    return std::find(held.begin(), held.end(), name) != held.end();
+  };
+  auto have = [&](const std::string& name) {
+    return m_loaded_tfrag3_levels.count(name) || m_initializing_tfrag3_levels.count(name) ||
+           m_prepared_name == name;
+  };
+  std::string next = track_parts::next_request(held, false, have);
+  if (!m_prepared_name.empty()) {
+    // one level waits already; only something the game needs now may push out a part read ahead
+    if (next.empty() || wanted(m_prepared_name)) {
+      return false;
+    }
+    m_prepared_drop = std::move(m_prepared_data);  // freed by the loader thread, that takes a while
+    m_prepared_name.clear();
+  }
+  if (next.empty()) {
+    // the cars and drivers of a race are requested one after the other: let those go first
+    if (m_in_update_blocking || now - m_wants_stable_since < std::chrono::milliseconds(700) ||
+        !room_for_track_part()) {
+      return false;
+    }
+    next = track_parts::next_request(held, true, [&](const std::string& name) {
+      return have(name) || m_prefetch_retired.count(name) ||
+             !fs::exists(m_base_path / fmt::format("{}.fr3", name));
+    });
+    if (next.empty()) {
+      return false;
+    }
+    fmt::print("[loader] track: reading {} ahead\n", next);
+  }
+  m_level_to_load = next;
+#ifdef __SWITCH__
+  m_load_start[next] = now;
+#endif
+  return true;
+}
+
+/*!
+ * Jak X: one track part needs up to ~60 MB of buffers and ~300 textures, twice that with one waiting.
+ */
+bool Loader::room_for_track_part() {
+#ifdef __SWITCH__
+  static const bool s_off = access("sdmc:/switch/jakx/gk_no_pf.txt", F_OK) == 0;
+  if (s_off) {
+    return false;
+  }
+  const u64 buffers = m_buffer_pool.pooled_bytes(), heap = dkdev::heap_info().total_free();
+  if (buffers < 160ull * 1024 * 1024 || heap < 400ull * 1024 * 1024 ||
+      dktexgpu::live_count() + 1024 > dklimits::kTexSlots) {
+    static std::chrono::steady_clock::time_point s_said;
+    const auto now = std::chrono::steady_clock::now();
+    if (now - s_said > std::chrono::seconds(30)) {
+      s_said = now;
+      switch_run_logf("[loader] track: no room (free: buffers %u MB, heap %u MB; %u textures)",
+                      (unsigned)(buffers >> 20), (unsigned)(heap >> 20),
+                      (unsigned)dktexgpu::live_count());
+    }
+    return false;
+  }
+#endif
+  return true;
+}
+
 #ifdef __SWITCH__
 /*!
  * FIX 76 (AI-assisted): learn the level graph by watching the game.
@@ -744,7 +852,8 @@ void Loader::update_frame_budget() {
 #endif
   {
     std::unique_lock<std::mutex> lk(m_loader_mutex);
-    pending = m_initializing_tfrag3_levels.size() + (m_level_to_load.empty() ? 0 : 1);
+    pending = m_initializing_tfrag3_levels.size() + (m_level_to_load.empty() ? 0 : 1) +
+              (m_prepared_name.empty() ? 0 : 1);
     if (m_desired_levels.size() > m_loaded_tfrag3_levels.size()) {
       pending += m_desired_levels.size() - m_loaded_tfrag3_levels.size();
     }
@@ -759,7 +868,18 @@ void Loader::update_frame_budget() {
     gate_prefetch = m_game_version == GameVersion::Jak3 &&
                     level_neighbors::is_gate_level(m_prefetch_target) &&
                     level_neighbors::at_gate(m_desired_levels);
-    if (!m_prefetch_target.empty()) {
+    if (m_game_version == GameVersion::JakX) {
+      // parts read ahead = everything on its way that the game does not hold yet
+      auto ahead = [&](const std::string& name) {
+        return !name.empty() && std::find(m_desired_levels.begin(), m_desired_levels.end(), name) ==
+                                    m_desired_levels.end();
+      };
+      prefetch_in_flight = ahead(m_level_to_load) + ahead(m_prepared_name);
+      for (const auto& [name, _] : m_initializing_tfrag3_levels) {
+        prefetch_in_flight += ahead(name);
+      }
+      game_pending -= std::min(game_pending, prefetch_in_flight);
+    } else if (!m_prefetch_target.empty()) {
       if (m_initializing_tfrag3_levels.count(m_prefetch_target)) {
         prefetch_in_flight++;
       }
@@ -958,6 +1078,11 @@ void Loader::update_frame_budget() {
       want = {4.f, 1024 * 1024, 1024};
       mode = "pf-gate";
     }
+    if (m_game_version == GameVersion::JakX) {
+      // The next part must be there before the cars are: ~3 s for one part at 40-60 fps.
+      want = {4.f, 1024 * 1024, 1024};
+      mode = "pf-track";
+    }
   }
 #endif
   // FIX 52 (AI-assisted): the `|| want.tex_bytes != ...` clause is load-bearing. This
@@ -1008,6 +1133,9 @@ void Loader::update_frame_budget() {
     // frozen game: finish whatever is in flight as fast as it can go.
   } else if (prefetch_in_flight > 0) {
     dispatch_cap = gate_prefetch && m_frame_gap_ema_ms < 20.0 ? 3 : 1;  // FIX 192
+    if (m_game_version == GameVersion::JakX) {
+      dispatch_cap = 6;  // deko3d uploads take 0.05-0.3 ms each
+    }
   } else if (m_frame_gap_ema_ms > 45.0) {
     dispatch_cap = 2;
   }
@@ -1031,7 +1159,7 @@ void Loader::update_frame_budget() {
   // republishes on a mode change) - the stages must see the CURRENT frame's
   // prefetch-only status, not the one from when the budget last changed.
   // FIX 192: not at the gate, where each of the six big ground/map textures could wait 1.5 s.
-  g_loader_budget.prefetch_only = (!gate_prefetch && !m_blackout && !m_in_update_blocking &&
+  g_loader_budget.prefetch_only = (!gate_prefetch && m_game_version != GameVersion::JakX && !m_blackout && !m_in_update_blocking &&
                                    prefetch_in_flight > 0 && pending == prefetch_in_flight);
 #endif
 }
@@ -1346,8 +1474,10 @@ void Loader::loader_thread() {
       }
       std::string lev = m_level_to_load;
       m_file_in_flight = lev;
+      auto drop = std::move(m_prepared_drop);
       // don't hold the lock while reading the file.
       lk.unlock();
+      drop.reset();
 
       // simulate slower hard drive (so that the loader thread can lose to the game loads)
       // std::this_thread::sleep_for(std::chrono::milliseconds(1500));
@@ -1452,7 +1582,17 @@ void Loader::loader_thread() {
       }
 #else
       m_level_to_load = "";
+      m_file_in_flight.clear();
 #endif
+      if (m_game_version == GameVersion::JakX && !m_initializing_tfrag3_levels.empty()) {
+        // the level before is still going to the GPU: this one waits, update() takes it next
+        m_prepared_data = std::make_unique<LevelData>();
+        m_prepared_data->level = std::move(result);
+        m_prepared_data->dk_prep = std::move(dk_prep);
+        m_prepared_name = lev;
+        m_file_load_done_cv.notify_all();
+        continue;
+      }
       // move this level to "initializing" state.
       m_initializing_tfrag3_levels[lev] = std::make_unique<LevelData>();  // reset load state
       m_initializing_tfrag3_levels[lev]->level = std::move(result);
@@ -1576,12 +1716,15 @@ void Loader::update_blocking(TexturePool& tex_pool) {
       needs_run = false;
       {
         std::unique_lock<std::mutex> lk(m_loader_mutex);
-        if (!m_initializing_tfrag3_levels.empty()) {
+        if (!m_initializing_tfrag3_levels.empty() || !m_prepared_name.empty()) {
           needs_run = true;
         }
       }
 
       if (needs_run) {
+        if (m_game_version == GameVersion::JakX) {
+          set_want_levels(m_desired_levels);  // the next file is read during this upload
+        }
         update(tex_pool);
       }
     }
@@ -1660,6 +1803,9 @@ const std::string* Loader::pick_eviction_victim() {
   // FIX 189: jak1 throws away areas that are not next to the player first. The other games keep
   // the plain "oldest first" order.
   auto near_player = [&](const std::string& name) {
+    if (m_game_version == GameVersion::JakX) {
+      return track_parts::on_held_track(m_desired_levels, name);
+    }
     return m_game_version != GameVersion::Jak1 ||
            level_neighbors::is_neighbor(kJak1LevelAdjacency, m_learned_transitions,
                                         m_desired_levels, name);
@@ -1691,6 +1837,10 @@ const std::string* Loader::pick_eviction_victim() {
       continue;
     }
 #endif
+    // Jak X: the next lap needs it. If memory really runs out, reclaim_gpu_memory() takes it.
+    if (m_game_version == GameVersion::JakX && near_player(name)) {
+      continue;
+    }
     const int age = lev->frames_since_last_used;
     // FIX 46: over the cap we may reclaim sooner than kRetiredAge, but never a
     // level younger than kMinReclaimAge -- otherwise a burst of requests could
@@ -1731,7 +1881,8 @@ const std::string* Loader::pick_eviction_victim() {
   }
 #endif
 #ifdef __SWITCH__
-  if (best == nullptr && m_buffer_pool.failed_allocations() > 0) {
+  if (best == nullptr && m_game_version != GameVersion::JakX &&
+      m_buffer_pool.failed_allocations() > 0) {
     // FIX 76c: real pressure (an allocation actually failed) and no game
     // level left to recycle - the hidden caches are the remaining luxury.
     // The unload site retires them so this cannot thrash. Note: gated on
@@ -1755,11 +1906,15 @@ const std::string* Loader::pick_eviction_victim() {
 #else
   // Desktop: legacy behavior - only unload once we're over m_max_levels, and
   // only levels unused for 180 frames, preferring ones no longer desired.
+  auto next_lap = [&](const std::string& name) {
+    return m_game_version == GameVersion::JakX &&
+           track_parts::on_held_track(m_desired_levels, name);
+  };
   if ((int)m_loaded_tfrag3_levels.size() < m_max_levels) {
     return nullptr;
   }
   for (auto& [name, lev] : m_loaded_tfrag3_levels) {
-    if (lev->frames_since_last_used > 180 &&
+    if (lev->frames_since_last_used > 180 && !next_lap(name) &&
         std::find(m_desired_levels.begin(), m_desired_levels.end(), name) ==
             m_desired_levels.end()) {
       return &name;
@@ -1767,7 +1922,7 @@ const std::string* Loader::pick_eviction_victim() {
   }
 
   for (const auto& [name, lev] : m_loaded_tfrag3_levels) {
-    if (lev->frames_since_last_used > 180) {
+    if (lev->frames_since_last_used > 180 && !next_lap(name)) {
       return &name;
     }
   }
@@ -1925,7 +2080,9 @@ bool Loader::reclaim_gpu_memory(TexturePool& tex_pool) {
         continue;
       }
       const bool near_player =
-          m_game_version != GameVersion::Jak1 ||
+          m_game_version == GameVersion::JakX
+              ? track_parts::on_held_track(m_desired_levels, name)
+              : m_game_version != GameVersion::Jak1 ||
           level_neighbors::is_neighbor(kJak1LevelAdjacency, m_learned_transitions,
                                         m_desired_levels, name);
       if (best_age < 0 || level_neighbors::evict_before(near_player, lev->frames_since_last_used,
@@ -2000,6 +2157,10 @@ void Loader::purge_retired_levels(TexturePool& tex_pool, bool immediate) {
         // them on a real allocation failure (and retires them - that one is
         // pressure, this one is routine).
         if (m_prefetch_resident.count(name) > 0) {
+          continue;
+        }
+        if (m_game_version == GameVersion::JakX &&
+            track_parts::on_held_track(m_desired_levels, name)) {
           continue;
         }
 #endif
@@ -2224,6 +2385,10 @@ void Loader::update(TexturePool& texture_pool) {
   {
     // accessing initializing, should lock
     std::unique_lock<std::mutex> lk(m_loader_mutex);
+    if (m_initializing_tfrag3_levels.empty() && !m_prepared_name.empty()) {
+      m_initializing_tfrag3_levels[m_prepared_name] = std::move(m_prepared_data);  // Jak X
+      m_prepared_name.clear();
+    }
     // grab the first initializing level:
     const auto& it = m_initializing_tfrag3_levels.begin();
     if (it != m_initializing_tfrag3_levels.end()) {
@@ -2353,6 +2518,11 @@ void Loader::update(TexturePool& texture_pool) {
           m_prefetch_target.clear();
           m_prefetch_retired.insert(name);
         }
+        if (m_game_version == GameVersion::JakX &&
+            std::find(m_desired_levels.begin(), m_desired_levels.end(), name) ==
+                m_desired_levels.end()) {
+          m_prefetch_retired.insert(name);  // no room: not again until the next race
+        }
 #endif
         lk.unlock();
         unload_level_gpu_objects(*failed, texture_pool);
@@ -2368,6 +2538,11 @@ void Loader::update(TexturePool& texture_pool) {
         // FIX 76 (AI-assisted): prefetch completion. The level now sits in
         // the cache where the game will find it already-resident the moment
         // the player walks there - an instant, free transition.
+        if (m_game_version == GameVersion::JakX &&
+            std::find(m_desired_levels.begin(), m_desired_levels.end(), name) ==
+                m_desired_levels.end()) {
+          m_prefetch_resident.insert(name);
+        }
         if (name == m_prefetch_target) {
           m_prefetch_target.clear();
           m_prefetch_resident.insert(name);

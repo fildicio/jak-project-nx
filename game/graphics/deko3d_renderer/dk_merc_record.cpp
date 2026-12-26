@@ -1,6 +1,7 @@
 // T78 (AI-assisted): deko3d merc2 recorder. Records dkmerc::frame_draws() (built by MercDk.cpp)
 // into the frame command buffer. Same rules as dk_tfrag_record.cpp: called from present_frame
 // after the world passes, never submits. Params/bones already live in MercDk's GPU ring.
+#include "game/graphics/deko3d_renderer/dk_limits.h"
 #include "game/graphics/deko3d_renderer/MercDk.h"
 
 #if defined(__SWITCH__)
@@ -17,7 +18,7 @@ void switch_run_logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)))
 namespace dkmerc {
 namespace {
 
-constexpr uint32_t kTexImages = 4096;  // FIX 119: matches dkdev kMaxTexImages (store slots, dktexgpu descriptor slots)
+constexpr uint32_t kTexImages = dklimits::kTexSlots;  // FIX 119: matches dkdev kMaxTexImages (store slots, dktexgpu descriptor slots)
 constexpr uint32_t kParamUbo = 0x100;  // MercVertParams (208 B), padded
 
 // tfrag3::MercVertex (64 B): pos @0, normal @16, weights @32, st @48, rgba u8x4 @56,

@@ -1360,7 +1360,9 @@ void goal_prof_gap(const char* what, const std::string& name,
 
 void goal_prof_report() {
   auto now = std::chrono::steady_clock::now();
-  if (std::chrono::duration<double>(now - g_goal_prof_report).count() < 2.0) {
+  // Jak X: ~22 log lines cost the game thread ~0.1 s, so less often there
+  const double every_s = g_game_version == GameVersion::JakX ? 10.0 : 2.0;
+  if (std::chrono::duration<double>(now - g_goal_prof_report).count() < every_s) {
     return;
   }
   g_goal_prof_report = now;

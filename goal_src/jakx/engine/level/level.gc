@@ -3606,7 +3606,11 @@
       (cond
         ((or (= (-> this level i status) 'active)
              (= (-> this level i status) 'alive)
-             (= (-> this level i status) 'loaded))
+             (= (-> this level i status) 'loaded)
+             ;; start on the graphics file together with the game's own data, not after it
+             (= (-> this level i status) 'loading)
+             (= (-> this level i status) 'loading-bt)
+             (= (-> this level i status) 'loading-done))
           (set! (-> lev-names i) (symbol->string (bsp-name (-> this level i))))
           (if (-> this level i display?)
               (set! (-> active-lev-names i) (-> lev-names i)))

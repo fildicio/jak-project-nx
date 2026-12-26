@@ -19,6 +19,7 @@
 // texture L0+L3 - the image the body draws actually sample - so a silently
 // failed record_mip_chain shows up as "result black, temp healthy" in the log
 // instead of flat/black water with no clue.
+#include "game/graphics/deko3d_renderer/dk_limits.h"
 #include "game/graphics/deko3d_renderer/dk_ocean_driver.h"
 #include "game/switch/log_paths.h"
 
@@ -43,7 +44,7 @@ void switch_run_logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)))
 namespace dkocean {
 namespace {
 
-constexpr uint32_t kTexImages = 4096;  // FIX 119: matches dkdev kMaxTexImages (store slots, dktexgpu descriptor slots)
+constexpr uint32_t kTexImages = dklimits::kTexSlots;  // FIX 119: matches dkdev kMaxTexImages (store slots, dktexgpu descriptor slots)
 constexpr uint32_t kUboSize = 0x100;   // one OceanCommonParams per bucket value
 constexpr uint32_t kOceanTexSize = 128;
 constexpr uint32_t kOceanTexMips = 8;  // FIX 112: GL OceanTexture::NUM_MIPS

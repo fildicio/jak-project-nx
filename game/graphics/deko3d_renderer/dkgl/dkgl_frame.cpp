@@ -7,6 +7,7 @@
 // flattened copy would not do either. They therefore run at capture time, exactly where the
 // native ocean captured, and their GPU work goes into dkgl's own command lists, which the
 // world recorder calls at buckets 4 and 63 (dkCmdBufCallList).
+#include "game/graphics/deko3d_renderer/dk_limits.h"
 #include "game/graphics/deko3d_renderer/dkgl/dkgl_frame.h"
 
 #if defined(__SWITCH__)
@@ -189,7 +190,7 @@ constexpr u32 kSlotBytes = kCmdBytes + kCmdSpareBytes + kDataBytes + kUboBytes;
 constexpr u32 kPersistBytes = 2 * 1024 * 1024;
 constexpr u32 kMemBytes = kSlots * kSlotBytes + kPersistBytes;
 constexpr u32 kCodeBytes = 64 * 1024;
-constexpr u32 kTexImages = 4096;  // FIX 119: matches dkdev kMaxTexImages (store slots, dktexgpu descriptor slots)
+constexpr u32 kTexImages = dklimits::kTexSlots;  // FIX 119: matches dkdev kMaxTexImages (store slots, dktexgpu descriptor slots)
 
 struct Ring {
   u32 base = 0;  // offset into s_mem
@@ -1609,7 +1610,11 @@ bool sky_halfres_wants(int bucket) {
   const bool jak2_sky =
       g_game_version == GameVersion::Jak2 && bucket == (int)jak2::BucketId::SKY_DRAW;
   const bool jak3_sky = g_game_version == GameVersion::Jak3 && bucket == (int)jak3::BucketId::SKY;
-  if (!jak2_sky && !jak3_sky) {
+  // Jak X (AI-assisted): same renderer and same place. Not in split screen: its sky sets a viewport
+  // in frame pixels for each player.
+  const bool jakx_sky = g_game_version == GameVersion::JakX &&
+                        bucket == (int)jakx::BucketId::SKY && s_srs->num_viewports <= 1;
+  if (!jak2_sky && !jak3_sky && !jakx_sky) {
     return false;
   }
   if (s_sky_fullres < 0) {

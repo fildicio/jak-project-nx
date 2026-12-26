@@ -1,3 +1,4 @@
+#include "game/graphics/deko3d_renderer/dk_limits.h"
 #include "game/graphics/deko3d_renderer/HfragDk.h"
 
 // T113 (AI-assisted): deko3d Hfrag port -- the distant mountain terrain (jak1
@@ -95,7 +96,7 @@ static_assert((int)jak3::BucketId::HFRAG == kHfragBucketJak1);
 // jak2's. Defaults to false = the jak1 CALL head, safe before set_game.
 bool s_jak3_chain = false;
 constexpr uint32_t kUboSize = 0x100;
-constexpr uint32_t kTexImages = 4096;  // FIX 119: matches dkdev kMaxTexImages (store slots, dktexgpu descriptor slots)
+constexpr uint32_t kTexImages = dklimits::kTexSlots;  // FIX 119: matches dkdev kMaxTexImages (store slots, dktexgpu descriptor slots)
 constexpr uint32_t kIndsPerBucket = kIndsPerTile * kNumTiles;
 
 // ---- capture: the bucket's TfragPcPortData packets ---------------------------

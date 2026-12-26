@@ -1,0 +1,95 @@
+#pragma once
+/*!
+ * Jak X (AI-assisted): load the whole race track ahead. No GL/Switch code, so the host tests run it.
+ *
+ * Most tracks are cut into parts ("icea", "iceb", ...). The game only holds the parts near the cars,
+ * and the part it needed next was loaded when it was already in view: black ground for seconds, on
+ * every lap. As soon as one part of a track is held, the others are loaded in the background, the
+ * next one on the road first, and they are kept until the race moves to another track.
+ */
+#include <algorithm>
+#include <string>
+#include <vector>
+
+namespace track_parts {
+
+struct Track {
+  const char* name;
+  int parts;  // a, b, c, ...
+};
+
+inline constexpr Track kTracks[] = {
+    {"canyon", 5}, {"docks", 5}, {"drome", 4}, {"haven", 5},   {"ice", 4},    {"jungle", 7},
+    {"kras", 3},   {"peak", 5},  {"sewer", 6}, {"spargus", 5}, {"temple", 5},
+};
+
+/*! The track this level is a part of, or nullptr. `part` = 0 for "a". */
+inline const Track* find(const std::string& level, int* part = nullptr) {
+  for (const Track& t : kTracks) {
+    const std::string name = t.name;
+    if (level.size() == name.size() + 1 && level.compare(0, name.size(), name) == 0) {
+      const int p = level.back() - 'a';
+      if (p >= 0 && p < t.parts) {
+        if (part) {
+          *part = p;
+        }
+        return &t;
+      }
+    }
+  }
+  return nullptr;
+}
+
+/*! Is `level` a part of a track that the game holds a part of now? */
+inline bool on_held_track(const std::vector<std::string>& held, const std::string& level) {
+  const Track* t = find(level);
+  return t && std::any_of(held.begin(), held.end(),
+                          [&](const std::string& h) { return find(h) == t; });
+}
+
+/*! The other parts of the held tracks, the ones reached first at the front (tracks are loops). */
+inline std::vector<std::string> parts_ahead(const std::vector<std::string>& held) {
+  std::vector<std::string> out;
+  auto add = [&](const Track* t, int part) {
+    const std::string name =
+        std::string(t->name) + char('a' + ((part % t->parts) + t->parts) % t->parts);
+    if (std::find(held.begin(), held.end(), name) == held.end() &&
+        std::find(out.begin(), out.end(), name) == out.end()) {
+      out.push_back(name);
+    }
+  };
+  for (int step = 1; step < 8; step++) {
+    for (const int dir : {1, -1}) {
+      for (const auto& h : held) {
+        int part = 0;
+        if (const Track* t = find(h, &part)) {
+          add(t, part + dir * step);
+        }
+      }
+    }
+  }
+  return out;
+}
+
+/*!
+ * The next file for the loader thread: first what the game holds, then (`ahead`) the rest of the
+ * track. `have(name)` = already loaded or on its way. Empty string = nothing to do.
+ */
+template <typename Have>
+std::string next_request(const std::vector<std::string>& held, bool ahead, Have&& have) {
+  for (const auto& name : held) {
+    if (!have(name)) {
+      return name;
+    }
+  }
+  if (ahead) {
+    for (const auto& name : parts_ahead(held)) {
+      if (!have(name)) {
+        return name;
+      }
+    }
+  }
+  return "";
+}
+
+}  // namespace track_parts

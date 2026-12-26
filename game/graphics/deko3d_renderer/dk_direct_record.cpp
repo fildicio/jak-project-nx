@@ -1,6 +1,7 @@
 // T80 (AI-assisted): deko3d DirectRenderer recorder (jak1 menus / HUD text / subtitles). Records
 // dkdirect::frame_draws() (built by DirectDk.cpp) into the frame command buffer after sprites.
 // Same rules as dk_sprite_record.cpp: called from present_frame, never submits.
+#include "game/graphics/deko3d_renderer/dk_limits.h"
 #include "game/graphics/deko3d_renderer/DirectDk.h"
 
 #if defined(__SWITCH__)
@@ -20,7 +21,7 @@ void switch_run_logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)))
 namespace dkdirect {
 namespace {
 
-constexpr uint32_t kTexImages = 4096;  // FIX 119: matches dkdev kMaxTexImages (store slots, dktexgpu descriptor slots)
+constexpr uint32_t kTexImages = dklimits::kTexSlots;  // FIX 119: matches dkdev kMaxTexImages (store slots, dktexgpu descriptor slots)
 
 // GL DirectRenderer constructor: xyzf float4, rgba u8x4 normalized, stq float3,
 // tex_unit..fog u8x4 and use_uv u8 through glVertexAttribIPointer, scissor float4.

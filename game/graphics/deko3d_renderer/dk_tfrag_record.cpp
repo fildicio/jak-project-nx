@@ -2,6 +2,7 @@
 // dktf::FrameDraws list (built by TFragmentDk.cpp) into the frame command buffer.
 // Called from dkdev::present_frame (via set_world_recorder) after the colour + depth
 // clear, so it must never touch the cmd buffer's memory or submit anything itself.
+#include "game/graphics/deko3d_renderer/dk_limits.h"
 #include "game/graphics/deko3d_renderer/TFragmentDk.h"
 #include "game/graphics/deko3d_renderer/dk_jakx_split.h"
 #include "game/graphics/deko3d_renderer/ShrubDk.h"
@@ -30,7 +31,7 @@ namespace dktf {
 namespace {
 
 constexpr uint32_t kUboSize = 0x100;     // VertParams (176 B) / FragParams (36 B), padded
-constexpr uint32_t kTexImages = 4096;  // FIX 119: matches dkdev kMaxTexImages (store slots)    // dktexgpu descriptor slots
+constexpr uint32_t kTexImages = dklimits::kTexSlots;  // FIX 119: matches dkdev kMaxTexImages (store slots)    // dktexgpu descriptor slots
 constexpr uint32_t kFragCache = 16;      // distinct FragParams per frame (dedupe)
 
 struct FragKey {

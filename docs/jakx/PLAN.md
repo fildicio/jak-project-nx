@@ -53,3 +53,15 @@ Roles: Claude Opus = architect, reviewer, tester. Sonnet 5.6 = coder. Qwen is no
 - Never seen running anywhere: split-screen (needs a second controller), saving, finishing a race.
 - `ArithmeticTests.Functions` crashes at random on this Mac with the original code too (21 of 25 runs): not a regression.
 - To check later: Jak 3 may draw TIE alpha/water twice (native TieDk and dkgl). Seen in code only, not touched.
+- 2026-12-26 first real session on the Switch (1020/307 MHz, 720p): runs, 31-47 fps. Of 26213 slow frames
+  17843 waited for the game thread, 8332 for the GPU (25-28 ms in most races).
+  The game thread does NOT wait for the chain capture (display-sync sends and goes on): its own work is ~21 ms.
+  Changes after that run, not on hardware yet:
+  - menu car: painted `-dest` textures are no longer shared by the FIX 103 dedup (`tex_share.h`);
+  - loading: the whole track is loaded ahead (`track_parts.h`), the 4th core reads the next level while the
+    last one uploads, the game asks for a level when it starts reading it; bigger pools (`dk_limits.h`);
+  - game thread: `auto-save-check` scanned the save folder on the SD card on every frame, now once per save;
+  - GPU: particles always 360p (`gk_dk_fullsprite.txt` = off), half-res sky (`gk_dkgl_fullsky.txt` = off),
+    motion blur with 8 samples instead of 16.
+  Next: read `[dk] gpu top` (`gk_gpuprof.txt`) and `[goal]` (`gk_goalprof.txt`) of the next run, then decide.
+  User decision: 720p, no overclock, no FSR for now.

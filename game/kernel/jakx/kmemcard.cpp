@@ -4,6 +4,7 @@
 #include <array>
 #include <cstdio>
 #include <cstring>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -211,6 +212,12 @@ SaveCard scan_card() {
   }
   return card;
 }
+
+// The game asks for the card status on every frame (auto-save-check). A scan lists the save folder and
+// opens every save, far too slow for that on an SD card. Only this file writes there, so the last
+// scan stays right until the next operation. Game thread only, like everything here.
+std::optional<SaveCard> mc_status_card;
+u32 mc_status_scans = 0;
 
 s32 pick_save_file(const SaveCard& card) {
   for (s32 i = 0; i < NUM_SAVE_FILES; i++) {
@@ -478,11 +485,18 @@ u64 finish_op(McStatusCode result) {
 void kmemcard_init_globals() {
   mc_op = {};
   mc_last_slot = -1;
+  mc_status_card.reset();
+  mc_status_scans = 0;
+}
+
+u32 kmemcard_status_scans() {
+  return mc_status_scans;
 }
 
 void MC_run() {
   if (mc_op.kind != McOpKind::NO_OP) {
     mc_op.result = run_op(mc_op);
+    mc_status_card.reset();
     mc_op.kind = McOpKind::NO_OP;
   }
 }
@@ -505,7 +519,11 @@ void MC_get_status(s32 card_idx, Ptr<McSlotInfo> info) {
   info->inited = 1;
   info->last_file = mc_last_slot;
   info->mem_actual = CARD_KB_REQUIRED;
-  auto card = scan_card();
+  if (!mc_status_card) {
+    mc_status_card = scan_card();
+    mc_status_scans++;
+  }
+  const auto& card = *mc_status_card;
   for (s32 i = 0; i < MC_NUM_SLOTS; i++) {
     if (card.slots[i].file >= 0) {
       info->files[i].present = 1;
@@ -526,6 +544,7 @@ u64 MC_createfile(s32 /*param*/, Ptr<u8> /*data*/) {
   if (mc_op.kind != McOpKind::NO_OP) {
     return 0;
   }
+  mc_status_card.reset();
   return finish_op(create_missing_files() ? McStatusCode::OK : McStatusCode::WRITE_ERROR);
 }
 

@@ -2054,6 +2054,7 @@
 
 (defun display-loop-main ((arg0 display))
   (with-pp
+    (profiler-instant-event "display-loop-top") ;; og:preserve-this
     (when (not (-> *setting-control* user-current mpeg-mode?))
       (cond
         ((and (-> *setting-control* user-current allow-in-game-menu) (logtest? (-> *cpad-list* cpads 0 valid) 128))
@@ -2178,8 +2179,10 @@
           )
         0
         )
-      (blerc-execute)
-      (blerc-init)
+      (with-pc-profiler "merc-blerc" ;; og:preserve-this
+        (blerc-execute)
+        (blerc-init)
+        )
       (when *debug-segment*
         (let ((s5-4 (-> *display* frames (-> *display* on-screen) profile-array data 0)))
           (when (and *dproc* *debug-segment*)
@@ -2196,10 +2199,18 @@
           )
         0
         )
-      (hud-string-draw-all)
-      (texscroll-execute)
-      (ripple-execute)
-      (region-execute)
+      (with-pc-profiler "hud-strings" ;; og:preserve-this
+        (hud-string-draw-all)
+        )
+      (with-pc-profiler "texscroll" ;; og:preserve-this
+        (texscroll-execute)
+        )
+      (with-pc-profiler "ripple" ;; og:preserve-this
+        (ripple-execute)
+        )
+      (with-pc-profiler "region" ;; og:preserve-this
+        (region-execute)
+        )
       (when *debug-segment*
         'joints
         (let ((s5-5 (-> *display* frames (-> *display* on-screen) profile-array data 0))
@@ -2223,7 +2234,9 @@
           )
         0
         )
-      (execute-math-engine)
+      (with-pc-profiler "joints" ;; og:preserve-this
+        (execute-math-engine)
+        )
       (when *debug-segment*
         (let ((s5-6 (-> *display* frames (-> *display* on-screen) profile-array data 0)))
           (when (and *dproc* *debug-segment*)
@@ -2240,7 +2253,9 @@
           )
         0
         )
-      (execute-cloth-engine)
+      (with-pc-profiler "cloth" ;; og:preserve-this
+        (execute-cloth-engine)
+        )
       (when *debug-segment*
         'debug
         (let ((s5-7 (-> *display* frames (-> *display* on-screen) profile-array data 0))
@@ -2322,8 +2337,10 @@
               (-> v1-226 data (the-as uint a0-96))
               (set! (-> v1-226 current-viewport-index) (the-as uint a0-96))
               )
-            (update-camera)
-            (execute-cam-post-hook-engine)
+            (with-pc-profiler "camera" ;; og:preserve-this
+              (update-camera)
+              (execute-cam-post-hook-engine)
+              )
             )
           (view-pop-context)
           )
@@ -2371,7 +2388,9 @@
           )
         0
         )
-      (*draw-hook*)
+      (with-pc-profiler "draw-hook" ;; og:preserve-this
+        (*draw-hook*)
+        )
       (when *debug-segment*
         (let ((s5-14 (-> *display* frames (-> *display* on-screen) profile-array data 0)))
           (when (and *dproc* *debug-segment*)
@@ -2397,7 +2416,9 @@
       ;; og:preserve-this Let the popup menu code handle inputs instead of the code written for the original debug menu
       (when (not *popup-menu-open*)
         (*menu-hook*))
-      (load-level-text-files -1)
+      (with-pc-profiler "text-files" ;; og:preserve-this
+        (load-level-text-files -1)
+        )
       (dotimes (s5-15 3)
         (when (-> *screen-filter-array* s5-15 draw?)
           (if (-> *screen-filter-array* s5-15 lock-vsync?)
@@ -2455,7 +2476,9 @@
           )
         0
         )
-      (do-blit-displays *blit-displays-work*)
+      (with-pc-profiler "blit-displays" ;; og:preserve-this
+        (do-blit-displays *blit-displays-work*)
+        )
       (when *debug-segment*
         (let ((s5-17 (-> *display* frames (-> *display* on-screen) profile-array data 0)))
           (when (and *dproc* *debug-segment*)
@@ -2472,13 +2495,19 @@
           )
         0
         )
-      (end-display arg0)
+      (with-pc-profiler "end-display" ;; og:preserve-this
+        (end-display arg0)
+        )
       ;; og:preserve-this push text below the imgui bar if it's currently open
       (when (pc-is-imgui-visible?)
         (format *stdcon* "~%~%"))
-      (display-frame-finish arg0)
+      (with-pc-profiler "frame-finish" ;; og:preserve-this
+        (display-frame-finish arg0)
+        )
       )
-    (display-sync arg0)
+    (with-pc-profiler "display-sync" ;; og:preserve-this
+      (display-sync arg0)
+      )
     ;; og:preserve-this
     (when (and (-> *setting-control* user-current mpeg-mode?) *debug-segment*)
       (start-frame! (-> arg0 frames (-> arg0 on-screen) profile-array data 0))
@@ -2497,13 +2526,19 @@
         (set! *teleport* #t)
         (set! *teleport-count* (+ *teleport-count* -1))
         )
-      (execute-particle-local-space-engine 0)
+      (with-pc-profiler "particles-0" ;; og:preserve-this
+        (execute-particle-local-space-engine 0)
+        )
       (let ((gp-1 (-> pp clock)))
         (set! (-> pp clock) (-> *display* part-clock))
-        (process-particles)
+        (with-pc-profiler "process-particles" ;; og:preserve-this
+          (process-particles)
+          )
         (set! (-> pp clock) gp-1)
         )
-      (execute-particle-local-space-engine 1)
+      (with-pc-profiler "particles-1" ;; og:preserve-this
+        (execute-particle-local-space-engine 1)
+        )
       ;; og:preserve-this
       ; (dma-send
       ;   (the-as dma-bank #x10008000)
@@ -2523,11 +2558,17 @@
       (-> (math-camera-matrix) rvec)
       (-> *setting-control* user-current sound-ear-scale)
       )
-    (update-jukebox-music)
-    (str-play-kick)
-    (level-update *level*)
-    (mc-run)
-    (auto-save-check)
+    (with-pc-profiler "sound" ;; og:preserve-this
+      (update-jukebox-music)
+      (str-play-kick)
+      )
+    (with-pc-profiler "level-update" ;; og:preserve-this
+      (level-update *level*)
+      )
+    (with-pc-profiler "memcard" ;; og:preserve-this
+      (mc-run)
+      (auto-save-check)
+      )
     0
     (none)
     )

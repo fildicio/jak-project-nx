@@ -146,6 +146,12 @@ class Loader {
   LevelData m_common_level;
 
   std::string m_level_to_load;
+  // Jak X (AI-assisted): a level the loader thread has ready while the one before is uploading.
+  bool request_jakx_locked(const std::vector<std::string>& held);
+  bool room_for_track_part();
+  std::string m_prepared_name;
+  std::unique_ptr<LevelData> m_prepared_data;
+  std::unique_ptr<LevelData> m_prepared_drop;  // no longer wanted, the loader thread frees it
   std::string m_file_in_flight;  // FIX 196: file the loader thread is reading now
 
   std::thread m_loader_thread;
@@ -213,6 +219,7 @@ class Loader {
 #endif
 
   fs::path m_base_path;
+  std::unordered_map<std::string, bool> m_file_exists;  // Jak X, under m_loader_mutex
   int m_max_levels = 0;
 
   // FIX 46 (AI-assisted): how many levels the loader may keep resident. Derived

@@ -12,6 +12,7 @@
 
 #if defined(__SWITCH__)
 
+#include "game/graphics/deko3d_renderer/dk_limits.h"
 #include "game/graphics/pipelines/dk_upload_ring.h"
 #include "game/graphics/pipelines/dk_device.h"
 
@@ -137,7 +138,7 @@ constexpr uint32_t kStagingMax = 512 * 1024 * 4;  // up to 512x1024 RGBA splash
 // 96 MB image pool filled (2.87M failed uploads -> black untextured models). kMaxTexImages
 // must match dktexgpu::kMaxTexSlots (dk_texture_gpu.cpp), which sizes the store and the
 // s_images[] array.
-constexpr uint32_t kMaxTexImages = 4096;
+constexpr uint32_t kMaxTexImages = dklimits::kTexSlots;
 constexpr uint32_t kOffDesc = kOffStaging + dkupload::kSlots * kStagingMax;  // 0x20-aligned
 constexpr uint32_t kDescBytes = 0x100 + kMaxTexImages * DK_IMAGE_DESCRIPTOR_ALIGNMENT;  // 0x20100
 constexpr uint32_t kOffUbo = kOffDesc + kDescBytes;       // 0x244100, 0x100-aligned
@@ -182,7 +183,7 @@ static_assert(kOffDkglSamplers % DK_SAMPLER_DESCRIPTOR_ALIGNMENT == 0, "dkgl sam
 // recorders -- the deeper Catacombs tunnels are simply missing ("tunnel disappears after
 // the first one", user report). Heap free at that moment was ~1.6 GB, so +128 MB is safe.
 // 0x20000000 is a DK_MEMBLOCK_ALIGNMENT multiple.
-constexpr uint32_t kPoolBytes = 512 * 1024 * 1024;  // FIX 158: 512 MB = 2048 x 256 KB size classes
+constexpr uint32_t kPoolBytes = dklimits::kLevelBufferBytes;  // FIX 158: 512 MB = 2048 x 256 KB size classes
   // T05: one memblock for shader code, sized to fit both splash shaders with room to
   // spare. A .dksh's code section is small (the control stays in its static embedding).
   constexpr uint32_t kCodePool = 64 * 1024;

@@ -1,6 +1,7 @@
 // T79 (AI-assisted): deko3d Sprite3 recorder. Records dksprite::frame_draws() (built by
 // SpriteDk.cpp) into the frame command buffer after merc. Same rules as dk_merc_record.cpp:
 // called from present_frame, never submits. Vertices/indices/params live in SpriteDk's GPU ring.
+#include "game/graphics/deko3d_renderer/dk_limits.h"
 #include "game/graphics/deko3d_renderer/SpriteDk.h"
 #include "game/graphics/deko3d_renderer/dk_jakx_split.h"
 
@@ -18,7 +19,7 @@ void switch_run_logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)))
 namespace dksprite {
 namespace {
 
-constexpr uint32_t kTexImages = 4096;  // FIX 119: matches dkdev kMaxTexImages (store slots, dktexgpu descriptor slots)
+constexpr uint32_t kTexImages = dklimits::kTexSlots;  // FIX 119: matches dkdev kMaxTexImages (store slots, dktexgpu descriptor slots)
 
 // GL Sprite3::opengl_setup_normal: SpriteVertex3D (64 B). xyz_sx/quat_sy/rgba floats,
 // flags_matrix u16x2 and info u16x4 through glVertexAttribIPointer.

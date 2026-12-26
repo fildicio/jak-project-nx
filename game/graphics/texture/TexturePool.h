@@ -486,7 +486,15 @@ class TexturePool {
   // Indexed by dktexgpu store id; sized to the store's 4096 slots
   // (kMaxTexImages, FIX 119). Ids outside the array (if any) simply don't
   // defer -- they are always treated as idle.
+#ifdef SWITCH_GAME_IS_JAKX
+  // Jak X (AI-assisted): ids only ever count up, so they wrap here. Two ids on one stamp can only
+  // make an unload wait longer.
+  std::array<u64, 16384> m_id_draw_stamps = {};
+  static constexpr u64 stamp_slot(u64 gpu_id) { return gpu_id % 16384; }
+#else
   std::array<u64, 4096> m_id_draw_stamps = {};
+  static constexpr u64 stamp_slot(u64 gpu_id) { return gpu_id; }
+#endif
   struct DeferredUnload {
     PcTextureId tex_id;
     u64 gpu_id;

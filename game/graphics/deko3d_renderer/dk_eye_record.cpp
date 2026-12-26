@@ -1,6 +1,7 @@
 // T82 (AI-assisted): deko3d eye recorder. Port of EyeRenderer::run_gpu: every captured eye is
 // drawn into its own 128x128 RGBA8 render target (dktexgpu::create_render_target), which merc
 // then samples. Recorded inside the world pass before merc; rebinds the frame target after.
+#include "game/graphics/deko3d_renderer/dk_limits.h"
 #include "game/graphics/deko3d_renderer/EyeDk.h"
 
 #if defined(__SWITCH__)
@@ -17,7 +18,7 @@ void switch_run_logf(const char* fmt, ...) __attribute__((format(printf, 1, 2)))
 namespace dkeye {
 namespace {
 
-constexpr uint32_t kTexImages = 4096;  // FIX 119: matches dkdev kMaxTexImages (store slots, dktexgpu descriptor slots)
+constexpr uint32_t kTexImages = dklimits::kTexSlots;  // FIX 119: matches dkdev kMaxTexImages (store slots, dktexgpu descriptor slots)
 
 const DkVtxAttribState kEyeAttribs[] = {
     {0, 0, 0, DkVtxAttribSize_4x32, DkVtxAttribType_Float, 0},

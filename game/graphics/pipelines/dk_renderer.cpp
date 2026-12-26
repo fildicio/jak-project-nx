@@ -986,6 +986,13 @@ static void setup_lowres_particles() {
     }
     fclose(f);
   }
+  if (g_game_version == GameVersion::JakX && lowres != dksprite::LowresMode::Off) {
+    // Jak X (user request): explosions, sand, dust and smoke are always 360 lines high.
+    lowres = dksprite::LowresMode::Always;
+    if (dksprite::lowres_height(1080) == 540) {
+      dksprite::set_lowres_height(360);  // not when gk_dk_spriteres.txt holds a height
+    }
+  }
   dksprite::set_lowres(lowres);
   switch_run_logf("[dk] %s low-res particles %s (handheld %dp, docked %dp)", game,
                   lowres == dksprite::LowresMode::Off      ? "OFF (gk_dk_fullsprite.txt)"
@@ -1237,7 +1244,7 @@ void dk_loader_start() {
   } else if (g_game_version == GameVersion::JakX && dktfrag_present()) {
     // Jak X (AI-assisted): dkgl capture (init_jakx) with the native tfrag/tie/shrub passes
     // and particles, viewport 0 only. Merc and direct are dkgl; no hfrag, no sprite near
-    // fade or low-res particles (jak3 tuning, unmeasured here).
+    // fade (jak3 tuning, unmeasured here).
     dktf::set_game(g_game_version);
     dktie::set_game(g_game_version);
     dkshrub::set_game(g_game_version);
@@ -1254,6 +1261,9 @@ void dk_loader_start() {
       snprintf(path, sizeof(path), "sdmc:/switch/%s/gk_nosprite.txt",
                game_version_names[g_game_version]);
       s_dk_jakx_sprite = access(path, F_OK) != 0;
+      if (s_dk_jakx_sprite) {
+        setup_lowres_particles();
+      }
       dkdev::set_world_recorder(record_jakx_dkgl);
       switch_run_logf("[dk] jakx dkgl world ON (%d buckets, native world %s, gpu profiler %s, "
                       "particles %s)",

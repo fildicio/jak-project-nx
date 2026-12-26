@@ -26,6 +26,7 @@
 
 #if defined(__SWITCH__)
 
+#include "game/graphics/deko3d_renderer/dk_limits.h"
 #include "game/graphics/deko3d_renderer/dk_texture_gpu.h"
 #include "game/switch/log_paths.h"
 
@@ -54,13 +55,13 @@ namespace dktexgpu {
 // the crew bar; general "polygons have no colors" ~30-40 min in, healed only by exiting
 // the mission, which frees level textures back into the holes). Heap after dk init is
 // 2698 MB free, so +160 MB is safe. Same lesson as T57 (buffer pool 128 -> 384 MB).
-constexpr uint32_t kImgPoolBytes = 0x10000000;  // FIX 119: 256 MB
+constexpr uint32_t kImgPoolBytes = dklimits::kImageBytes;  // FIX 119: 256 MB
 
 // FIX 119 (AI-assisted): 2048 -> 4096 store slots. The 51-min session hit high=2048
 // (store completely full, allocs failing) at the same time the image bytes ran out, so
 // both limits move together. Must match dkdev's kMaxTexImages (dk_device.cpp), which
 // sizes the DkImageDescriptor region in the data memblock.
-constexpr uint32_t kMaxTexSlots = 4096;
+constexpr uint32_t kMaxTexSlots = dklimits::kTexSlots;
 static DkMemBlock      s_imgMem  = nullptr;
 static uint64_t        s_cursor  = 0;
 static int             s_bumpFails = 0;

@@ -473,8 +473,8 @@ void TexturePool::note_draw_id(u64 gpu_id) {
   // directly -- so without this the pool could not tell they were still in
   // use. Benign u64 store from the render thread, same as the slot stamp in
   // lookup().
-  if (gpu_id < m_id_draw_stamps.size()) {
-    m_id_draw_stamps[gpu_id] = m_draw_frame;
+  if (stamp_slot(gpu_id) < m_id_draw_stamps.size()) {
+    m_id_draw_stamps[stamp_slot(gpu_id)] = m_draw_frame;
   }
 }
 
@@ -519,8 +519,8 @@ bool TexturePool::unload_texture_if_idle(PcTextureId tex_id, u64 gpu_id) {
     return true;  // FIX 197: already removed with an identical copy
   }
   u64 age = m_draw_frame - tex->last_draw_frame;
-  if (gpu_id < m_id_draw_stamps.size()) {
-    const u64 id_age = m_draw_frame - m_id_draw_stamps[gpu_id];
+  if (stamp_slot(gpu_id) < m_id_draw_stamps.size()) {
+    const u64 id_age = m_draw_frame - m_id_draw_stamps[stamp_slot(gpu_id)];
     if (id_age < age) {
       age = id_age;
     }
@@ -591,8 +591,8 @@ size_t TexturePool::retry_deferred_unloads(std::vector<u64>& out_released) {
       release = true;
     } else {
       u64 age = m_draw_frame - tex->last_draw_frame;
-      if (d.gpu_id < m_id_draw_stamps.size()) {
-        const u64 id_age = m_draw_frame - m_id_draw_stamps[d.gpu_id];
+      if (stamp_slot(d.gpu_id) < m_id_draw_stamps.size()) {
+        const u64 id_age = m_draw_frame - m_id_draw_stamps[stamp_slot(d.gpu_id)];
         if (id_age < age) {
           age = id_age;
         }
