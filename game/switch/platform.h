@@ -81,6 +81,8 @@ void switch_core_diag_periodic(const char* role);
 // FIX 188 (AI-assisted): log which core the calling thread is on and how much of its CPU time was
 // spent there (kernel counters). `what` = the job just finished.
 void switch_core_proof(const char* role, const char* what);
+//! Logs the current CPU, GPU and memory clocks. Only reads them.
+void switch_log_clocks();
 // FIX 151 (AI-assisted): CPU time the calling thread actually ran (all cores), in ns.
 // Wall time minus this = time the thread was runnable/blocked but not on a core.
 unsigned long long switch_thread_cpu_ns();

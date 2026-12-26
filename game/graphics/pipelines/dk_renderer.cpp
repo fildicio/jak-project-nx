@@ -1903,6 +1903,9 @@ void DkDisplay::render() {
                       (unsigned long long)dktexgpu::deferred_sync_fallbacks());
       s_tod_last = tod_now;
       prof_report();
+      if (s_gpu_prof && g_game_version == GameVersion::JakX) {
+        switch_platform::switch_log_clocks();
+      }
       const dkdev::UploadStats up = dkdev::take_upload_stats();
       switch_run_logf("[dk] uploads %d | cpu waits %d, %.1f ms total, max %.1f ms", up.uploads,
                       up.waits, up.wait_ms, up.max_wait_ms);  // FIX 186

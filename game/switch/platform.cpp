@@ -531,6 +531,35 @@ void switch_clock_tick() {
   }
 }
 
+/*!
+ * Read-only (AI-assisted): log the real clocks next to a profile, so its numbers can be judged.
+ * Never sets anything: the clocks belong to the user.
+ */
+void switch_log_clocks() {
+  static int s_state = 0;  // 0 = not tried, 1 = ok, -1 = not available
+  static ClkrstSession s_session[3];
+  if (s_state == 0) {
+    const PcvModuleId ids[3] = {PcvModuleId_CpuBus, PcvModuleId_GPU, PcvModuleId_EMC};
+    Result rc = clkrstInitialize();
+    for (int i = 0; i < 3 && R_SUCCEEDED(rc); i++) {
+      rc = clkrstOpenSession(&s_session[i], ids[i], 3);
+    }
+    s_state = R_SUCCEEDED(rc) ? 1 : -1;
+    if (R_FAILED(rc)) {
+      switch_run_logf("[clk] cannot read the clocks (0x%x)", rc);
+    }
+  }
+  if (s_state != 1) {
+    return;
+  }
+  u32 hz[3] = {};
+  for (int i = 0; i < 3; i++) {
+    clkrstGetClockRate(&s_session[i], &hz[i]);
+  }
+  switch_run_logf("[clk] cpu %u gpu %u mem %u MHz", hz[0] / 1000000, hz[1] / 1000000,
+                  hz[2] / 1000000);
+}
+
 }  // namespace switch_platform
 
 // FIX 7e -- exit interposition.
