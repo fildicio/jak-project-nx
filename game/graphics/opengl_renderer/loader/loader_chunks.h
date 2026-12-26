@@ -40,4 +40,17 @@ bool upload(u32* next, u32 total, u32 elem_bytes, u32 max_kb, u32* sent_bytes, U
 inline const u32* rgba_row(const u32* pixels, int width, int row) {
   return pixels + (size_t)row * width;
 }
+
+/*!
+ * FIX 207: does this level hold only models and textures (a car, a driver, a character) and nothing
+ * of a world? Those levels skip the 10-frame wait at the end of a load (idea: OpenGOAL #4514); a
+ * Jak X race loads about a dozen of them.
+ */
+template <typename Level>
+bool only_models(const Level& level) {
+  const auto empty = [](const auto& trees) { return trees.empty(); };
+  return std::all_of(level.tfrag_trees.begin(), level.tfrag_trees.end(), empty) &&
+         std::all_of(level.tie_trees.begin(), level.tie_trees.end(), empty) &&
+         level.shrub_trees.empty() && level.hfrag.vertices.empty();
+}
 }  // namespace loader_chunks

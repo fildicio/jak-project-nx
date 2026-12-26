@@ -1478,10 +1478,6 @@ void DkDisplay::render() {
       dk_loader_start();  // T49
     }
   }
-  m_input_manager->poll_keyboard_data();
-  m_input_manager->poll_mouse_data();
-  m_input_manager->finish_polling();
-  process_events();
   m_display_manager->process_ee_events();
   m_input_manager->process_ee_events();
   m_display_manager->set_game_size(Gfx::g_global_settings.lbox_w, Gfx::g_global_settings.lbox_h);
@@ -1818,6 +1814,14 @@ void DkDisplay::render() {
     // Out of focus: do not submit, but keep the ~60 Hz pacing so the loop doesn't spin.
     std::this_thread::sleep_for(std::chrono::milliseconds(16));
   }
+
+  // FIX 206: read the controller right before the game is woken for its next frame. It was read at
+  // the top of this loop, after the wake-up, so the game always saw buttons that were a frame old.
+  // (Idea: the Switch 2 fork measured one frame less input delay this way.)
+  m_input_manager->poll_keyboard_data();
+  m_input_manager->poll_mouse_data();
+  m_input_manager->finish_polling();
+  process_events();
 
   // FIX 19: frame_idx must advance every iteration -- it is the engine's liveness signal.
   {
