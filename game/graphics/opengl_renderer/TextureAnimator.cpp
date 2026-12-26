@@ -2011,12 +2011,15 @@ void TextureAnimator::handle_movie_jakx(const DmaTransfer& tf, TexturePool* text
     return;
   }
 
-  const int w = frame ? frame->width : 1;
-  const int h = frame ? frame->height : 1;
+  // The cleared screen has the size of the in-game videos (IPU, 128x128): on the Switch a texture
+  // that changes size gets a new image, and the pool would keep showing the old black one.
+  constexpr int kScreenSize = 128;
+  const int w = frame ? frame->width : kScreenSize;
+  const int h = frame ? frame->height : kScreenSize;
   const int chroma_w = (w + 1) / 2;
   m_movie_rgba.resize(w * h);
   if (!frame) {
-    m_movie_rgba[0] = 0x80000000;
+    std::fill(m_movie_rgba.begin(), m_movie_rgba.end(), 0x80000000);
   }
   for (int row = 0; frame && row < h; row++) {
     const u8* y_row = frame->y.data() + row * w;

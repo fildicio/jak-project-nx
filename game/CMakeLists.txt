@@ -548,6 +548,7 @@ if(NINTENDO_SWITCH)
                       dkgl/car_texture_layer.vert dkgl/car_texture_layer.frag
                       dkgl/motion_blur.vert dkgl/motion_blur.frag
                       dkgl/plain_texture.vert dkgl/plain_texture.frag
+                      dkgl/movie_yuv.vert dkgl/movie_yuv.frag
                       dkgl/generic.vert dkgl/generic.frag  # T111
                       dkgl/shadow.vert dkgl/shadow.frag  # T113
                       dkgl/shadow2.vert dkgl/shadow2.frag  # §7.2 phase 2: jak2 shadows
@@ -663,6 +664,13 @@ if (TARGET ffmpeg)
     target_sources(runtime PRIVATE graphics/video/FFmpegVideoDecoder.cpp)
     target_compile_definitions(runtime PRIVATE OPENGOAL_FFMPEG)
     target_link_libraries(runtime ffmpeg)
+elseif (NINTENDO_SWITCH AND SWITCH_GAME STREQUAL "jakx")
+    # Jak X movies: devkitPro's static FFmpeg (switch-ffmpeg). Only Jak X links it.
+    target_sources(runtime PRIVATE graphics/video/FFmpegVideoDecoder.cpp)
+    target_compile_definitions(runtime PRIVATE OPENGOAL_FFMPEG)
+    target_link_libraries(runtime avformat avcodec swresample avutil dav1d bz2 z m nx)  # nx last: FFmpeg needs it
+    # FFmpeg's seed reads pmccntr_el0, which faults on Horizon: FFmpegVideoDecoder.cpp replaces it
+    target_link_options(runtime INTERFACE "-Wl,--wrap=av_get_random_seed")
 endif ()
 
 add_executable(gk main.cpp)

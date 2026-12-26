@@ -14,8 +14,11 @@
 // Fallbacks: gk_dkocean_native.txt keeps the native dkocean path; any init failure logs
 // "[dkgl] ..." and leaves active() false (native ocean). No runtime threads.
 
+#include <memory>
+
 #include "common/common_types.h"
 
+struct VideoFrame;
 class TexturePool;
 class TextureAnimator;
 class DmaFollower;
@@ -44,6 +47,13 @@ bool active();
 bool merc_active();
 // #19: true when the GL EyeRenderer runs in bucket 54 (replaces the native eye pass)
 bool eyes_active();
+// Jak X movies (AI-assisted): GL MovieRenderer + the caption DirectRenderer, captured instead
+// of a DMA chain for one frame; record_movie() replays it in the world recorder. ee_mem is
+// only read when caption_chain != 0 (the game double-buffers that DMA, as for the GL path).
+bool capture_movie(const std::shared_ptr<const VideoFrame>& frame,
+                   const void* ee_mem,
+                   u32 caption_chain);
+bool record_movie();
 // Capture-time half (dk_renderer capture block, dma_mutex held, chain not yet acked).
 void capture_frame(const void* chain_data, u32 chain_offset);
 // #16/#19 (AI-assisted): capture_frame in steps, so the dkgl buckets run inside the texture

@@ -34,7 +34,9 @@ const std::vector<std::string> kPrograms = {
     "simple_texture", "slow_time",
     // Jak X (AI-assisted)
     "tex_anim_jakx", "sprite_distort_jakx", "sprite_distort_instanced_jakx",
-    "car_texture_layer", "motion_blur", "plain_texture"};
+    "car_texture_layer", "motion_blur", "plain_texture",
+    // Jak X movies (AI-assisted)
+    "movie_yuv"};
 
 std::string read_generated(const std::string& prog, const std::string& stage) {
   return file_util::read_text_file(

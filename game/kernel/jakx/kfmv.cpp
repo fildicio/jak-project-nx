@@ -8,6 +8,7 @@
 
 #include "common/log/log.h"
 #include "common/util/FileUtil.h"
+#include "common/util/FsLock.h"
 #include "common/util/Timer.h"
 
 #include "game/graphics/gfx.h"
@@ -91,12 +92,9 @@ struct FmvPlayer {
   bool initted = false;
   bool started = false;
   bool paused = false;
-  bool at_end = false;
   FmvPlayerParams params = {};
-  std::unique_ptr<VideoDecoder> decoder;
-  std::shared_ptr<VideoFrame> cur_frame;
-  std::shared_ptr<VideoFrame> next_frame;
-  u32 frames_decoded = 0;
+  MovieStream movie;
+  u32 progress_frames = 0;  // what GOAL sees: frames decoded, or total_frames once it ran out
   u32 total_frames = 0;
   u32 pending_caption = 0;
   u32 cur_caption = 0;
@@ -120,6 +118,7 @@ fs::path movie_file_path() {
 
 u32 read_total_frames(const fs::path& file_path) {
   u32 header[4] = {};
+  SWITCH_FS_LOCK();
   auto fp = file_util::open_file(file_path, "rb");
   if (fp) {
     if (fread(header, sizeof(header), 1, fp) != 1 || memcmp(header, "ipum", 4) != 0) {
@@ -128,20 +127,6 @@ u32 read_total_frames(const fs::path& file_path) {
     fclose(fp);
   }
   return header[3] ? header[3] : UINT32_MAX;
-}
-
-bool decode_frame() {
-  if (player.at_end) {
-    return false;
-  }
-  auto frame = std::make_shared<VideoFrame>();
-  if (!player.decoder->next_frame(frame.get())) {
-    player.at_end = true;
-    return false;
-  }
-  player.next_frame = std::move(frame);
-  player.frames_decoded++;
-  return true;
 }
 
 void update_file_progress() {
@@ -190,17 +175,15 @@ u64 fmv_player_start(u32 /*unused*/, u32 paused) {
     return 0;
   }
   auto file_path = movie_file_path();
-  player.decoder = open_video_decoder(file_path.string());
-  if (!player.decoder) {
+  auto decoder = open_video_decoder(file_path.string());
+  if (!decoder) {
     lg::error("[fmv] can't play {}", file_path.string());
     return 0;
   }
   lg::info("[fmv] playing {}", file_path.string());
   player.total_frames = read_total_frames(file_path);
-  player.frames_decoded = 0;
-  player.at_end = false;
-  player.cur_frame = nullptr;
-  player.next_frame = nullptr;
+  player.progress_frames = 0;
+  player.movie.start(std::move(decoder));
   player.last_time = 0;
   player.time_since_last_time.start();
   player.paused = !texture_mode() && paused != 0;
@@ -214,9 +197,7 @@ u64 fmv_player_stop(u32 /*now*/) {
     if (texture_mode()) {
       set_movie_texture_frame(nullptr);
     }
-    player.decoder = nullptr;
-    player.cur_frame = nullptr;
-    player.next_frame = nullptr;
+    player.movie.stop();
     player.started = false;
   }
   return 0;
@@ -235,14 +216,13 @@ void fmv_player_idle() {
   if (!player.initted || !player.started) {
     return;
   }
-  if (decode_frame()) {
-    player.cur_frame = std::move(player.next_frame);
-    player.next_frame = nullptr;
+  if (player.movie.show_next_frame()) {
+    player.progress_frames = player.movie.frames_decoded();
     if (texture_mode()) {
-      set_movie_texture_frame(player.cur_frame);
+      set_movie_texture_frame(player.movie.current());
     }
   } else {
-    player.frames_decoded = player.total_frames;
+    player.progress_frames = player.total_frames;
   }
   update_file_progress();
 }
@@ -257,25 +237,16 @@ u64 fmv_player_work() {
   }
 
   if (!player.paused) {
-    double time = movie_time();
-    for (int i = 0; i < MAX_FRAMES_PER_WORK; i++) {
-      if (!player.next_frame && !decode_frame()) {
-        break;
-      }
-      if (player.cur_frame && player.next_frame->time_seconds > time) {
-        break;
-      }
-      player.cur_frame = std::move(player.next_frame);
-      player.next_frame = nullptr;
-    }
-    if (player.at_end && !player.next_frame) {
+    const bool playing = player.movie.advance(movie_time(), MAX_FRAMES_PER_WORK);
+    player.progress_frames = player.movie.frames_decoded();
+    if (!playing) {
       return fmv_player_stop(0);
     }
   }
 
   player.cur_caption = player.pending_caption;
-  if (player.cur_frame) {
-    Gfx::send_movie_frame(player.cur_frame, player.cur_caption);
+  if (player.movie.current()) {
+    Gfx::send_movie_frame(player.movie.current(), player.cur_caption);
   }
   return 1;
 }
@@ -289,14 +260,12 @@ u64 fmv_player_get_caption() {
 }
 
 u64 fmv_player_get_texture() {
-  return texture_mode() && player.cur_frame ? 1 : 0;
+  return texture_mode() && player.movie.current() ? 1 : 0;
 }
 
 void fmv_player_rewind() {
-  if (player.initted && player.started && player.decoder->rewind()) {
-    player.frames_decoded = 0;
-    player.at_end = false;
-    player.next_frame = nullptr;
+  if (player.initted && player.started && player.movie.rewind()) {
+    player.progress_frames = 0;
     update_file_progress();
   }
 }
@@ -309,7 +278,7 @@ void fmv_player_terminate() {
 }
 
 void pc_fmv_player_progress(Ptr<u32> frames_decoded, Ptr<u32> total_frames) {
-  *frames_decoded = player.frames_decoded;
+  *frames_decoded = player.progress_frames;
   *total_frames = player.total_frames;
 }
 

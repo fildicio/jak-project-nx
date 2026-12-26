@@ -118,6 +118,10 @@ struct DkSyncData {
   // T60: the last chain from dk_send_chain. Only valid until has_data_to_render is cleared.
   const void* chain_data = nullptr;
   u32 chain_offset = 0;
+  // Jak X movies: set instead of a chain by dk_send_movie_frame
+  std::shared_ptr<const VideoFrame> movie_frame;
+  u32 movie_caption_chain = 0;
+  bool discard_next_chain = false;
 };
 std::unique_ptr<DkSyncData> g_dk;
 
@@ -211,6 +215,7 @@ bool s_dk_jak3_sprite = false;
 bool s_dk_jakx_dkgl = false;
 bool s_dk_jakx_world = false;
 bool s_dk_jakx_sprite = false;
+bool s_dk_movie = false;  // render thread: the last captured frame was a movie frame
 // J4: the gen-2 dkgl path is two games now. These pick the ACTIVE game's flags so the
 // capture / build / report sites below stay game-agnostic; the per-game parts (bucket
 // tables, hfrag) branch on g_game_version inside those blocks.
@@ -918,7 +923,41 @@ constexpr auto build_jakx_splits() {
 }
 constexpr auto kJakXNativeSplits = build_jakx_splits();
 
+// Render thread. If the pending "chain" is a movie frame: capture it, ack it, return true.
+bool dk_capture_movie() {
+  {
+    std::unique_lock<std::mutex> lock(g_dk->dma_mutex);
+    if (!g_dk->movie_frame) {
+      s_dk_movie = false;
+      return false;
+    }
+  }
+  {
+    std::unique_lock<std::mutex> lock(g_dk->sync_mutex);
+    g_dk->frame_idx_of_input_data = g_dk->frame_idx;
+  }
+  std::unique_lock<std::mutex> lock(g_dk->dma_mutex);
+  const std::shared_ptr<const VideoFrame> frame = std::move(g_dk->movie_frame);
+  g_dk->movie_frame = nullptr;
+  if (s_dk_jakx_dkgl) {
+    dktexgpu::begin_deferred_frame();  // staging slot for the three planes
+    dk_drain_tex_ops();                // the caption font, before the capture looks it up
+    s_dk_movie = true;
+    dkgl::capture_movie(frame, g_ee_main_mem, g_dk->movie_caption_chain);
+  }
+  g_dk->has_data_to_render = false;
+  g_dk->dma_cv.notify_all();
+  return true;
+}
+
 void record_jakx_dkgl(int fb_w, int fb_h) {
+  if (s_dk_movie) {
+    dktexgpu::record_deferred_updates();
+    dkgl::set_frame_size(fb_w, fb_h);
+    dkgl::record_movie();
+    dkgl::record_frame_fence();
+    return;
+  }
   record_gen2_dkgl(kJakXNativeSplits.data(), dkjakx::kNumNativeSplits, s_dk_jakx_world,
                    s_dk_jakx_sprite, dksprite::kJakXSpriteBucket, fb_w, fb_h,
                    dkjakx::kSpriteBuckets[1]);
@@ -1464,6 +1503,9 @@ void DkDisplay::render() {
                     m_splash_shown.getSeconds());
   }
   const u64 t_cap0 = dk_tick();
+  if (got_chain && dk_capture_movie()) {
+    got_chain = false;  // movie frame: there is no chain to read or build from
+  }
   if (got_chain) {
     {
       std::unique_lock<std::mutex> lock(g_dk->sync_mutex);
@@ -2047,6 +2089,10 @@ void dk_send_chain(const void* data, u32 offset) {
     lg::error("Gfx::send_chain called when the deko3d renderer has pending data");
     return;
   }
+  if (g_dk->discard_next_chain) {
+    g_dk->discard_next_chain = false;
+    return;
+  }
   // Phase 1: chains are acknowledged, not rendered. T60: the pointer is kept for the
   // opt-in tfrag capture, which reads it on the render thread before the ack.
   g_dk->chain_data = data;
@@ -2132,9 +2178,26 @@ void dk_set_pmode_alp(float val) {
   s_dk_pmode_alp.store(val, std::memory_order_relaxed);
   dkgl::set_pmode_alp(val);
 }
-// Movie frames are a Jak X feature that deko3d does not draw yet: drop them.
-void dk_send_movie_frame(std::shared_ptr<const VideoFrame>, u32) {}
-void dk_discard_next_chain() {}
+// Jak X movies, like gl_send_movie_frame: the frame goes through the same handshake as a
+// chain and the render loop draws it instead of one.
+void dk_send_movie_frame(std::shared_ptr<const VideoFrame> frame, u32 caption_chain) {
+  if (!g_dk) {
+    return;
+  }
+  dk_sync_path();
+  std::unique_lock<std::mutex> lock(g_dk->dma_mutex);
+  g_dk->movie_frame = std::move(frame);
+  g_dk->movie_caption_chain = caption_chain;
+  g_dk->has_data_to_render = true;
+  g_dk->dma_cv.notify_all();
+}
+
+void dk_discard_next_chain() {
+  if (g_dk) {
+    std::unique_lock<std::mutex> lock(g_dk->dma_mutex);
+    g_dk->discard_next_chain = true;
+  }
+}
 
 }  // namespace
 

@@ -25,6 +25,21 @@ void MovieRenderer::upload(const std::shared_ptr<const VideoFrame>& frame) {
   m_height = frame->height;
   const std::vector<u8>* planes[3] = {&frame->y, &frame->u, &frame->v};
   glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+#ifdef __SWITCH__
+  // dkgl has no R8 sub-uploads and would allocate a temporary for each R8 upload: expand the
+  // plane into our own buffer (the shader only reads .r) and re-specify it as RGBA.
+  (void)new_size;
+  for (int i = 0; i < 3; i++) {
+    const int w = i == 0 ? m_width : (m_width + 1) / 2;
+    const int h = i == 0 ? m_height : (m_height + 1) / 2;
+    m_rgba.resize(w * h);
+    for (size_t p = 0; p < m_rgba.size(); p++) {
+      m_rgba[p] = 0xff000000u | (*planes[i])[p];
+    }
+    glBindTexture(GL_TEXTURE_2D, m_textures[i]);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, m_rgba.data());
+  }
+#else
   for (int i = 0; i < 3; i++) {
     int w = i == 0 ? m_width : (m_width + 1) / 2;
     int h = i == 0 ? m_height : (m_height + 1) / 2;
@@ -35,6 +50,7 @@ void MovieRenderer::upload(const std::shared_ptr<const VideoFrame>& frame) {
       glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RED, GL_UNSIGNED_BYTE, planes[i]->data());
     }
   }
+#endif
   glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
   m_uploaded_frame = frame;
 }

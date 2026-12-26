@@ -1,16 +1,34 @@
+#include <cstdio>
 #include <cstring>
 
 #include "VideoDecoder.h"
 
 #include "common/log/log.h"
+#include "common/util/FileUtil.h"
+#include "common/util/FsLock.h"
 
 extern "C" {
 #include "libavcodec/avcodec.h"
 #include "libavformat/avformat.h"
+#include "libavutil/mem.h"
 #include "libavutil/pixdesc.h"
 }
 
+#ifdef __SWITCH__
+// devkitPro's av_get_random_seed() reads the cycle counter (pmccntr_el0), which user code may
+// not do on Horizon; the linker redirects FFmpeg's calls here (--wrap). randomGet is libnx.
+extern "C" void randomGet(void* buf, size_t len);
+extern "C" uint32_t __wrap_av_get_random_seed(void) {
+  uint32_t seed = 0;
+  randomGet(&seed, sizeof(seed));
+  return seed;
+}
+#endif
+
 namespace {
+
+// block size of the movie file reads: never the whole file in memory
+constexpr int IO_BLOCK_SIZE = 64 * 1024;
 
 class FFmpegVideoDecoder : public VideoDecoder {
  public:
@@ -18,6 +36,10 @@ class FFmpegVideoDecoder : public VideoDecoder {
 
   bool open(const std::string& file_path) {
     m_file_path = file_path;
+    if (!open_io()) {
+      lg::error("[video] failed to open {}", file_path);
+      return false;
+    }
     if (avformat_open_input(&m_format, file_path.c_str(), nullptr, nullptr) < 0) {
       lg::error("[video] failed to open {}", file_path);
       return false;
@@ -34,9 +56,16 @@ class FFmpegVideoDecoder : public VideoDecoder {
     }
     const AVStream* stream = m_format->streams[m_stream];
     m_codec = avcodec_alloc_context3(codec);
+    if (m_codec) {
+      m_codec->thread_count = 1;  // decode on the calling thread, never spawn workers
+    }
     if (!m_codec || avcodec_parameters_to_context(m_codec, stream->codecpar) < 0 ||
         avcodec_open2(m_codec, codec, nullptr) < 0) {
       lg::error("[video] failed to set up the {} decoder for {}", codec->name, file_path);
+      return false;
+    }
+    if (m_codec->width <= 0 || m_codec->height <= 0) {
+      lg::error("[video] no picture size in {}", file_path);  // empty or truncated file
       return false;
     }
     AVRational rate = m_codec->framerate;
@@ -92,6 +121,58 @@ class FFmpegVideoDecoder : public VideoDecoder {
   }
 
  private:
+  // Our own reader instead of FFmpeg's file protocol, so every SD access takes the FS lock.
+  bool open_io() {
+    {
+      SWITCH_FS_LOCK();
+      m_file = file_util::open_file(m_file_path, "rb");
+    }
+    if (!m_file) {
+      return false;
+    }
+    u8* buffer = (u8*)av_malloc(IO_BLOCK_SIZE);
+    m_io = buffer ? avio_alloc_context(buffer, IO_BLOCK_SIZE, 0, this, read_cb, nullptr, seek_cb)
+                  : nullptr;
+    if (!m_io) {
+      av_free(buffer);
+      return false;
+    }
+    m_format = avformat_alloc_context();
+    if (!m_format) {
+      return false;
+    }
+    m_format->pb = m_io;
+    return true;
+  }
+
+  static int read_cb(void* opaque, u8* buf, int size) {
+    auto* self = (FFmpegVideoDecoder*)opaque;
+    SWITCH_FS_LOCK();
+    const size_t got = fread(buf, 1, size, self->m_file);
+    if (got) {
+      return (int)got;
+    }
+    return ferror(self->m_file) ? AVERROR(EIO) : AVERROR_EOF;
+  }
+
+  static int64_t seek_cb(void* opaque, int64_t offset, int whence) {
+    auto* self = (FFmpegVideoDecoder*)opaque;
+    SWITCH_FS_LOCK();
+    if (whence == AVSEEK_SIZE) {
+      const long at = ftell(self->m_file);
+      if (at < 0 || fseek(self->m_file, 0, SEEK_END)) {
+        return -1;
+      }
+      const long size = ftell(self->m_file);
+      fseek(self->m_file, at, SEEK_SET);
+      return size;
+    }
+    if (fseek(self->m_file, (long)offset, whence & ~AVSEEK_FORCE)) {
+      return -1;
+    }
+    return ftell(self->m_file);
+  }
+
   bool copy_frame(VideoFrame* out) {
     const AVPixFmtDescriptor* desc = av_pix_fmt_desc_get((AVPixelFormat)m_frame->format);
     if (!desc || desc->nb_components != 3 || desc->log2_chroma_w != 1 || desc->log2_chroma_h != 1 ||
@@ -119,10 +200,21 @@ class FFmpegVideoDecoder : public VideoDecoder {
     av_frame_free(&m_frame);
     av_packet_free(&m_packet);
     avcodec_free_context(&m_codec);
-    avformat_close_input(&m_format);
+    avformat_close_input(&m_format);  // leaves a caller-provided pb alone
+    if (m_io) {
+      av_freep(&m_io->buffer);
+      avio_context_free(&m_io);
+    }
+    if (m_file) {
+      SWITCH_FS_LOCK();
+      fclose(m_file);
+      m_file = nullptr;
+    }
   }
 
   std::string m_file_path;
+  FILE* m_file = nullptr;
+  AVIOContext* m_io = nullptr;
   AVFormatContext* m_format = nullptr;
   AVCodecContext* m_codec = nullptr;
   AVPacket* m_packet = nullptr;

@@ -41,6 +41,7 @@
 #include "game/graphics/opengl_renderer/buckets.h"  // jak2::BucketId (§7.2 phase 1)
 #include "game/graphics/opengl_renderer/DepthCue.h"
 #include "game/graphics/opengl_renderer/DirectRenderer.h"  // jak2 sky-draw / screen-filter / debug2
+#include "game/graphics/opengl_renderer/MovieRenderer.h"   // jak x movies
 #include "game/graphics/opengl_renderer/ProgressRenderer.h"  // jak2 progress 320 (loading bars + minimap)
 #include "game/graphics/opengl_renderer/Shader.h"
 #include "game/graphics/opengl_renderer/SkyViewportRenderer.h"  // jak x sky
@@ -135,6 +136,8 @@ extern float g_shadow2_darken_scale;  // Shadow2.cpp (gk_dkgl_darkshadow.txt)
 #include "dksh/dkgl_car_texture_layer_frag_dksh.h"
 #include "dksh/dkgl_car_texture_layer_vert_dksh.h"
 #include "dksh/dkgl_motion_blur_frag_dksh.h"
+#include "dksh/dkgl_movie_yuv_frag_dksh.h"
+#include "dksh/dkgl_movie_yuv_vert_dksh.h"
 #include "dksh/dkgl_motion_blur_vert_dksh.h"
 #include "dksh/dkgl_plain_texture_frag_dksh.h"
 #include "dksh/dkgl_plain_texture_vert_dksh.h"
@@ -304,6 +307,9 @@ constexpr int kDistortList = 1003;
 // position. A/B flag: gk_dkgl_copyback.txt (absent = the pendings are never consumed, the
 // exact pre-FIX-138 behavior).
 constexpr int kCopyBackList = 1004;
+// Jak X movies (AI-assisted): a movie frame replaces the whole bucket walk; capture_movie()
+// records it here and record_movie() plays it.
+constexpr int kMovieList = 1005;
 constexpr int kJak1Buckets[] = {4,  10, 11, 17, 18, 24, 30, 45, 46, 47, 48, 49, 50, 51,
                                 52, 53, 54, 55, 56, 58, 59, 61, 62, 63, 64, kBlackoutList};
 // 48 / 51 (pris-tex) only run the level NPC eyes found there (PrisTexEyes, #19).
@@ -521,7 +527,7 @@ constexpr int kJak3TableMax = kJak3Count + kJak3EyeTexCount + kJak3TieExtra + kJ
 static_assert(kJak3TableMax == 322, "jak3-bucket-census.md section 3");
 // Jak X: dk_jakx_buckets.h plus the five side lists (the largest table: both viewports).
 constexpr int kJakXSideLists[] = {kBlackoutList, kTexAnimList, kGlowList, kDistortList,
-                                  kCopyBackList};
+                                  kCopyBackList, kMovieList};
 constexpr int kJakXTableMax =
     dkjakx::kNumDkgl + (int)(sizeof(kJakXSideLists) / sizeof(kJakXSideLists[0]));
 constexpr int kMaxBuckets =
@@ -757,6 +763,8 @@ ProgramShaders s_programs[] = {
      dkgl_motion_blur_frag_dksh, dkgl_motion_blur_frag_dksh_size, {}, {}, false, true},
     {"plain_texture", dkgl_plain_texture_vert_dksh, dkgl_plain_texture_vert_dksh_size,
      dkgl_plain_texture_frag_dksh, dkgl_plain_texture_frag_dksh_size, {}, {}, false, true},
+    {"movie_yuv", dkgl_movie_yuv_vert_dksh, dkgl_movie_yuv_vert_dksh_size,
+     dkgl_movie_yuv_frag_dksh, dkgl_movie_yuv_frag_dksh_size, {}, {}, false, true},
 };
 
 // Vertex shaders whose y-scale differs per game: the jak2 build replaces the jak1 blob.
@@ -1525,6 +1533,9 @@ u64 s_last_log_capture = 0;
 u64 s_eye_draws = 0, s_interleaved_frames = 0;
 // capture_begin/until/end state (#16/#19)
 bool s_cap_open = false;
+std::unique_ptr<MovieRenderer> s_movie;            // jak x only, made in init_jakx
+std::unique_ptr<DirectRenderer> s_movie_captions;  // GL "movie-caption"
+bool s_movie_capture = false;                      // capture_begin: no bucket table to read
 const void* s_cap_chain = nullptr;
 u32 s_cap_base = 0;
 int s_cap_next = 0;
@@ -2073,7 +2084,80 @@ void run_blackout(float alp) {
   s_cur_bucket = -1;
 }
 
+// OpenGLRenderer::render's movie branch: letterboxed movie, then the captions on top. The
+// black bars are the frame clear.
+void run_movie(const std::shared_ptr<const VideoFrame>& frame,
+               const void* ee_mem,
+               u32 caption_chain) {
+  const int idx = list_index(kMovieList);
+  s_lists[idx].segs.clear();
+  s_lists[idx].valid = false;
+  s_cur_bucket = idx;
+  begin_bucket();
+  s_emitter.bucket_start();
+  if (bound_framebuffer() != 0) {
+    bind_framebuffer(0);
+  }
+  pending_target_consumed();
+  s_color_mask = DkColorMask_RGBA;
+  open_segment(true);
+  {
+    ProfilerNode node("movie");
+    ScopedProfilerNode prof(&node);
+    const MovieRect r = movie_letterbox(s_fb_w, s_fb_h, (float)s_fb_w / (float)s_fb_h);
+    viewport(r.x, r.y, r.w, r.h);
+    set_int_attrib_draws(true);  // FullScreenTexDraw draws with a GL_INT index attrib
+    s_movie->draw(frame, false, false, 1.f, s_srs.get(), prof);
+    set_int_attrib_draws(false);
+    viewport(0, 0, s_fb_w, s_fb_h);
+    if (caption_chain) {
+      // OpenGLRenderer::draw_movie_captions
+      constexpr int kMaxTransfers = 4096;
+      s_movie_captions->reset_state();
+      DmaFollower dma(ee_mem, caption_chain);
+      for (int i = 0; i < kMaxTransfers; i++) {
+        const auto kind = dma.current_tag().kind;
+        if (kind != DmaTag::Kind::CNT && kind != DmaTag::Kind::REF &&
+            kind != DmaTag::Kind::NEXT) {
+          break;
+        }
+        auto data = dma.read_and_advance();
+        const auto vif1 = data.vifcode1().kind;
+        if (data.size_bytes && (vif1 == VifCode::Kind::DIRECT || vif1 == VifCode::Kind::DIRECTHL)) {
+          s_movie_captions->render_gif(data.data, data.size_bytes, s_srs.get(), prof);
+        }
+      }
+      s_movie_captions->flush_pending(s_srs.get(), prof);
+    }
+  }
+  restore_bucket_end_state();
+  close_segment();
+  s_lists[idx].valid = true;
+  s_cur_bucket = -1;
+}
+
 }  // namespace
+
+bool capture_movie(const std::shared_ptr<const VideoFrame>& frame,
+                   const void* ee_mem,
+                   u32 caption_chain) {
+  if (!s_movie || !frame) {
+    return false;
+  }
+  s_movie_capture = true;
+  const bool open = capture_begin(ee_mem, 0);
+  s_movie_capture = false;
+  if (!open) {
+    return false;
+  }
+  s_cap_next = s_bucket_count;  // no buckets this frame
+  run_movie(frame, ee_mem, caption_chain);
+  // GL shows a movie at pmode_alp 1: no fade over it
+  const float alp = s_pmode_alp.exchange(1.f, std::memory_order_relaxed);
+  capture_end();
+  s_pmode_alp.store(alp, std::memory_order_relaxed);
+  return true;
+}
 
 void note_sky_fold_draw() {
   s_sky_fold_draws++;
@@ -2962,6 +3046,10 @@ bool init_jakx(TexturePool* pool, Loader* loader, int loaded) {
   s_srs->no_multidraw = true;  // dkgl has no EXT_indexed_multi_draw
   s_srs->bucket_for_vis_copy = dkjakx::kVisBucket;
   s_srs->num_vis_to_copy = dkjakx::kPrisLevels;
+  // movies: made here so the fullscreen quad lands in persistent storage
+  s_movie = std::make_unique<MovieRenderer>();
+  s_movie_captions = std::make_unique<DirectRenderer>("movie-caption", 0, 0x4000);
+  s_movie_captions->init_shaders(s_srs->shaders);
 
   if (!flag("gk_dkgl_notexanim.txt")) {
     s_tex_anim = std::make_unique<TextureAnimator>(s_srs->shaders, s_common_level,
@@ -3497,8 +3585,8 @@ bool capture_begin(const void* chain_data, u32 chain_offset) {
   s_cap_chain = chain_data;
   s_cap_base = buckets_base;
   s_cap_next = 0;
-  if (g_game_version == GameVersion::JakX) {
-    jakx_log_undrawn(chain_data, buckets_base);
+  if (g_game_version == GameVersion::JakX && !s_movie_capture) {
+    jakx_log_undrawn(chain_data, buckets_base);  // a movie frame has no bucket table
   }
   // T125: the tex-anim list is per capture. No dispatch this frame -> record_tex_anim()
   // must not replay the previous frame's segments (skull gems would lag one frame).
@@ -4342,7 +4430,7 @@ bool record_bucket(int bucket) {
   // fading frame replayed the fade quad TWICE (loop position + record_blackout at the
   // end; the second pass made mid-fades darker than GL ever drew them).
   if ((bucket == kTexAnimList || bucket == kGlowList || bucket == kDistortList ||
-       bucket == kCopyBackList || bucket == kBlackoutList) &&
+       bucket == kCopyBackList || bucket == kBlackoutList || bucket == kMovieList) &&
       !s_side_list_call) {
     return false;
   }
@@ -4549,6 +4637,10 @@ bool record_copy_back() {
   return record_side_list(kCopyBackList);
 }
 
+bool record_movie() {
+  return record_side_list(kMovieList);
+}
+
 // J7 (AI-assisted): the frame's single slot-fence signal, replacing the per-bucket one
 // (see record_bucket). The world recorders call this after their LAST dkgl record call
 // (dk_renderer.cpp record_tfrag_and_shrub / record_gen2_dkgl); every record_bucket call
@@ -4631,6 +4723,12 @@ bool record_blackout() {
   return false;
 }
 bool record_copy_back() {
+  return false;
+}
+bool capture_movie(const std::shared_ptr<const VideoFrame>&, const void*, u32) {
+  return false;
+}
+bool record_movie() {
   return false;
 }
 void record_frame_fence() {}

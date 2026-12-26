@@ -314,6 +314,12 @@ inline constexpr UniformSlot kSlots_plain_texture_vert[] = {
 inline constexpr UniformSlot kSlots_plain_texture_frag[] = {
     {nullptr, 0, 0},
 };
+inline constexpr UniformSlot kSlots_movie_yuv_vert[] = {
+    {"flip", 0, 16},
+};
+inline constexpr UniformSlot kSlots_movie_yuv_frag[] = {
+    {"alpha", 0, 16},
+};
 
 inline constexpr ProgramUniformTable kProgramUniformTables[] = {
     { "ocean_common",
@@ -476,6 +482,11 @@ inline constexpr ProgramUniformTable kProgramUniformTables[] = {
           { kSlots_plain_texture_vert, 0, 0 },
       // frag
           { kSlots_plain_texture_frag, 0, 0 }, },
+    { "movie_yuv",
+      // vert
+          { kSlots_movie_yuv_vert, 1, 16 },
+      // frag
+          { kSlots_movie_yuv_frag, 1, 16 }, },
 };
 
 }  // namespace dkgl
