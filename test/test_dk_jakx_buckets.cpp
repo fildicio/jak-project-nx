@@ -53,9 +53,11 @@ std::map<std::string, int> enum_ids() {
 struct GlBucket {
   std::string renderer;  // GL class
   std::string text;      // the registration call
+  int viewport = -1;     // GL m_init_viewport of the registration (-1 = common)
 };
 
-// Every viewport 0 / common bucket init_bucket_renderers_jakx registers a renderer on.
+// Every bucket init_bucket_renderers_jakx registers a renderer on, with its viewport. A
+// VP_BUCKET registration stands for both (it sits in a "for vp" loop).
 std::map<int, GlBucket> gl_registrations() {
   const auto ids = enum_ids();
   std::string s = read_repo_file("game/graphics/opengl_renderer/OpenGLRenderer.cpp");
@@ -76,18 +78,25 @@ std::map<int, GlBucket> gl_registrations() {
     }
     const bool list = body.find("GET_BUCKET_ID_FOR_LIST") != std::string::npos;
     std::string base = found[0].first;
-    const std::string suffix = found[0].second ? "_VP0" : "";
-    if (found[0].second == false && base.size() > 4 && base.substr(base.size() - 4) == "_VP1") {
-      continue;
-    }
+    const bool per_vp = found[0].second;
     auto add = [&](const std::string& n) {
-      const auto f = ids.find(n);
-      ASSERT_TRUE(f != ids.end()) << n;
-      ASSERT_EQ(out.count(f->second), 0u) << "registered twice: " << n;
-      out[f->second] = {cls, body};
+      for (int vp = 0; vp < (per_vp ? 2 : 1); vp++) {
+        const std::string full = per_vp ? n + (vp ? "_VP1" : "_VP0") : n;
+        const auto f = ids.find(full);
+        ASSERT_TRUE(f != ids.end()) << full;
+        ASSERT_EQ(out.count(f->second), 0u) << "registered twice: " << full;
+        int view = per_vp ? vp : -1;
+        if (!per_vp && full.size() > 4 && full.substr(full.size() - 4) == "_VP0") {
+          view = 0;
+        }
+        if (!per_vp && full.size() > 4 && full.substr(full.size() - 4) == "_VP1") {
+          view = 1;
+        }
+        out[f->second] = {cls, body, view};
+      }
     };
     if (!list) {
-      add(base + suffix);
+      add(base);
       continue;
     }
     // L0 lists cover levels 0..5, the _L6_ lists levels 6..17
@@ -98,7 +107,7 @@ std::map<int, GlBucket> gl_registrations() {
     for (int i = high ? 6 : 0; i < (high ? 18 : 6); i++) {
       std::string n = base;
       n.replace(at, tag.size(), "_L" + std::to_string(i) + "_");
-      add(n + suffix);
+      add(n);
     }
   }
   return out;
@@ -157,8 +166,21 @@ std::set<int> native_draws() {
   out.insert(dkjakx::kTieBuckets.begin(), dkjakx::kTieBuckets.end());
   out.insert(dkjakx::kEtieBuckets.begin(), dkjakx::kEtieBuckets.end());
   out.insert(dkjakx::kShrubBuckets.begin(), dkjakx::kShrubBuckets.end());
-  out.insert(dkjakx::kSpriteBucket);
+  out.insert(dkjakx::kSpriteBuckets.begin(), dkjakx::kSpriteBuckets.end());
   return out;
+}
+
+std::string name_of(int id) {
+  return dkjakx::kBucketNames[id];
+}
+int view_of(const std::string& n) {
+  if (n.size() > 4 && n.substr(n.size() - 4) == "_VP0") {
+    return 0;
+  }
+  if (n.size() > 4 && n.substr(n.size() - 4) == "_VP1") {
+    return 1;
+  }
+  return -1;
 }
 
 }  // namespace
@@ -173,13 +195,22 @@ TEST(JakXDk, BucketNamesMatchBucketsH) {
   }
 }
 
-TEST(JakXDk, TablesAreInGlOrderWithoutDuplicatesOrViewport1) {
+// Viewport 0 first, then viewport 1, each in GL order; dkgl is one ascending list.
+TEST(JakXDk, TablesAreInGlOrderPerViewport) {
   auto check = [](const std::vector<int>& t, const char* what) {
     for (size_t i = 0; i < t.size(); i++) {
-      const std::string n = dkjakx::kBucketNames[t[i]];
-      EXPECT_FALSE(n.size() > 4 && n.substr(n.size() - 4) == "_VP1") << what << " " << n;
       if (i) {
-        EXPECT_LT(t[i - 1], t[i]) << what << " " << n;
+        EXPECT_LT(t[i - 1], t[i]) << what << " " << name_of(t[i]);
+      }
+    }
+  };
+  auto half = [&](const std::vector<int>& t, const char* what) {
+    ASSERT_EQ(t.size() % 2, 0u);
+    for (int vp = 0; vp < 2; vp++) {
+      const std::vector<int> h(t.begin() + vp * t.size() / 2, t.begin() + (vp + 1) * t.size() / 2);
+      check(h, what);
+      for (int id : h) {
+        EXPECT_EQ(view_of(name_of(id)), vp) << what << " " << name_of(id);
       }
     }
   };
@@ -187,10 +218,12 @@ TEST(JakXDk, TablesAreInGlOrderWithoutDuplicatesOrViewport1) {
   for (const auto& p : dkjakx::kTfragPasses) {
     tf.push_back(p.bucket);
   }
-  check(tf, "tfrag");
-  check({dkjakx::kTieBuckets.begin(), dkjakx::kTieBuckets.end()}, "tie");
-  check({dkjakx::kEtieBuckets.begin(), dkjakx::kEtieBuckets.end()}, "etie");
-  check({dkjakx::kShrubBuckets.begin(), dkjakx::kShrubBuckets.end()}, "shrub");
+  // tfrag: per viewport NORMAL then TRANS
+  half(tf, "tfrag");
+  half({dkjakx::kTieBuckets.begin(), dkjakx::kTieBuckets.end()}, "tie");
+  half({dkjakx::kEtieBuckets.begin(), dkjakx::kEtieBuckets.end()}, "etie");
+  half({dkjakx::kShrubBuckets.begin(), dkjakx::kShrubBuckets.end()}, "shrub");
+  half({dkjakx::kSpriteBuckets.begin(), dkjakx::kSpriteBuckets.end()}, "sprite");
   check({dkjakx::kTexBuckets.begin(), dkjakx::kTexBuckets.end()}, "tex");
   std::vector<int> gl;
   for (const auto& b : dkjakx::kDkglBuckets) {
@@ -200,16 +233,20 @@ TEST(JakXDk, TablesAreInGlOrderWithoutDuplicatesOrViewport1) {
 }
 
 TEST(JakXDk, PerLevelSpacing) {
-  for (int i = 0; i < dkjakx::kLevels; i++) {
-    const std::string l = "_L" + std::to_string(i) + "_";
-    EXPECT_EQ(dkjakx::kBucketNames[dkjakx::kTfragPasses[i].bucket], "TFRAG" + l + "TFRAG_VP0");
-    EXPECT_FALSE(dkjakx::kTfragPasses[i].alpha);
-    EXPECT_EQ(dkjakx::kBucketNames[dkjakx::kTfragPasses[6 + i].bucket],
-              "TFRAG" + l + "ALPHA_VP0");
-    EXPECT_TRUE(dkjakx::kTfragPasses[6 + i].alpha);
-    EXPECT_EQ(dkjakx::kBucketNames[dkjakx::kTieBuckets[i]], "TIE" + l + "TFRAG_VP0");
-    EXPECT_EQ(dkjakx::kBucketNames[dkjakx::kEtieBuckets[i]], "ETIE" + l + "TFRAG_VP0");
-    EXPECT_EQ(dkjakx::kBucketNames[dkjakx::kShrubBuckets[i]], "SHRUB" + l + "SHRUB_VP0");
+  for (int vp = 0; vp < dkjakx::kViewports; vp++) {
+    const std::string v = "_VP" + std::to_string(vp);
+    for (int i = 0; i < dkjakx::kLevels; i++) {
+      const std::string l = "_L" + std::to_string(i) + "_";
+      const int tf = vp * dkjakx::kTfragPassesPerView + i;
+      const int at = vp * dkjakx::kLevels + i;
+      EXPECT_EQ(name_of(dkjakx::kTfragPasses[tf].bucket), "TFRAG" + l + "TFRAG" + v);
+      EXPECT_FALSE(dkjakx::kTfragPasses[tf].alpha);
+      EXPECT_EQ(name_of(dkjakx::kTfragPasses[6 + tf].bucket), "TFRAG" + l + "ALPHA" + v);
+      EXPECT_TRUE(dkjakx::kTfragPasses[6 + tf].alpha);
+      EXPECT_EQ(name_of(dkjakx::kTieBuckets[at]), "TIE" + l + "TFRAG" + v);
+      EXPECT_EQ(name_of(dkjakx::kEtieBuckets[at]), "ETIE" + l + "TFRAG" + v);
+      EXPECT_EQ(name_of(dkjakx::kShrubBuckets[at]), "SHRUB" + l + "SHRUB" + v);
+    }
   }
   // every dkgl bucket with a level has that level in its name
   for (const auto& b : dkjakx::kDkglBuckets) {
@@ -221,6 +258,25 @@ TEST(JakXDk, PerLevelSpacing) {
       }
     }
   }
+}
+
+// GL m_bucket_viewports: what dkgl selects before running a bucket.
+TEST(JakXDk, DkglViewportsMatchTheGlRegistrations) {
+  const auto gl = gl_registrations();
+  int per_view[2] = {0, 0};
+  for (const auto& b : dkjakx::kDkglBuckets) {
+    const auto f = gl.find(b.id);
+    if (f == gl.end()) {
+      EXPECT_EQ(b.view, -1) << name_of(b.id);
+      continue;
+    }
+    EXPECT_EQ(b.view, f->second.viewport) << name_of(b.id);
+    if (b.view >= 0) {
+      per_view[b.view]++;
+    }
+  }
+  EXPECT_EQ(per_view[0], per_view[1]);
+  EXPECT_EQ(per_view[0], dkjakx::kNumDkglPerView);
 }
 
 TEST(JakXDk, DkglTableMatchesTheGlRenderers) {
@@ -272,8 +328,8 @@ TEST(JakXDk, TextureBucketsAreAllTheUploadHandlers) {
   EXPECT_EQ(std::set<int>(dkjakx::kTexBuckets.begin(), dkjakx::kTexBuckets.end()), want);
 }
 
-// Every viewport 0 / common bucket with a GL renderer is drawn by exactly one of the native
-// passes and dkgl. The rest have no GL renderer (SkipRenderer): the listed skips.
+// Every bucket with a GL renderer (both viewports and common) is drawn by exactly one of the
+// native passes and dkgl. The rest have no GL renderer (SkipRenderer): the listed skips.
 TEST(JakXDk, EveryGlBucketIsDrawnExactlyOnce) {
   std::set<int> dkgl;
   for (const auto& b : dkjakx::kDkglBuckets) {
@@ -296,8 +352,7 @@ TEST(JakXDk, EveryGlBucketIsDrawnExactlyOnce) {
       "LCOM_WATER|TIE_LCOM_WATER|ETIE_LCOM_WATER)|^(BUCKET|SPARKS|ANTI_ALIAS)");
   for (int id = 0; id < (int)jakx::BucketId::MAX_BUCKETS; id++) {
     const std::string n = dkjakx::kBucketNames[id];
-    if (gl.count(id) || dkgl.count(id) ||
-        (n.size() > 4 && n.substr(n.size() - 4) == "_VP1")) {
+    if (gl.count(id) || dkgl.count(id)) {
       continue;
     }
     EXPECT_TRUE(std::regex_search(n, skip)) << "not drawn and not a known skip: " << n;
@@ -306,16 +361,16 @@ TEST(JakXDk, EveryGlBucketIsDrawnExactlyOnce) {
 
 TEST(JakXDk, NativeModulesPickTheJakXTables) {
   dktf::set_game(GameVersion::JakX);
-  ASSERT_EQ(dktf::pass_count(), 12);
-  for (int i = 0; i < 12; i++) {
+  ASSERT_EQ(dktf::pass_count(), 24);
+  for (int i = 0; i < 24; i++) {
     EXPECT_EQ(dktf::pass_bucket(i), dkjakx::kTfragPasses[i].bucket);
   }
   dkshrub::set_game(GameVersion::JakX);
-  ASSERT_EQ(dkshrub::pass_count(), 6);
+  ASSERT_EQ(dkshrub::pass_count(), 12);
   dktie::set_game(GameVersion::JakX);
-  ASSERT_EQ(dktie::pass_count(), 6);
+  ASSERT_EQ(dktie::pass_count(), 12);
   EXPECT_EQ(dktie::ranges_per_pass(), 2);
-  for (int i = 0; i < 6; i++) {
+  for (int i = 0; i < 12; i++) {
     EXPECT_EQ(dkshrub::pass_bucket(i), dkjakx::kShrubBuckets[i]);
     EXPECT_EQ(dktie::pass_bucket(i), dkjakx::kTieBuckets[i]);
   }
@@ -453,6 +508,7 @@ TEST(JakXDk, NativeSplits) {
       EXPECT_LT(dkjakx::kNativeSplits[i - 1].bucket, s.bucket);
     }
     seen.insert(s.bucket);
+    EXPECT_EQ(s.view, view_of(name_of(s.bucket))) << name_of(s.bucket);
     if (s.module == 0) {
       EXPECT_EQ(s.bucket, dkjakx::kTfragPasses.at(s.range).bucket);
     } else if (s.module == 1) {
@@ -463,7 +519,9 @@ TEST(JakXDk, NativeSplits) {
     }
   }
   auto native = native_draws();
-  native.erase(dkjakx::kSpriteBucket);  // recorded by the sprite step
+  for (int id : dkjakx::kSpriteBuckets) {
+    native.erase(id);  // recorded by the sprite step
+  }
   EXPECT_EQ(seen, native);
 }
 

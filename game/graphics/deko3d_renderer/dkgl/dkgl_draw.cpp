@@ -54,6 +54,7 @@ struct EmitCache {
 };
 EmitCache g_cache;
 u64 g_inert_draw_count = 0;
+u64 g_skipped_unbacked_count = 0;  // Jak X car paint: no shadow for the attached texture
 u64 g_bad_blend_factor_count = 0;
 u64 g_bad_depth_func_count = 0;
 u64 g_bad_prim_count = 0;
@@ -350,7 +351,7 @@ u64 inert_draw_count() {
 }
 u64 skipped_draw_count() {
   return g_bad_attrib_count + g_missing_element_buffer_count + g_bad_prim_count +
-         g_bad_ubo_count;
+         g_bad_ubo_count + g_skipped_unbacked_count;
 }
 u64 no_texture_draw_count() {
   return g_no_texture_draws;
@@ -415,6 +416,13 @@ void flush_pending(u32 mode, int first, int count, u32 idx_type, u64 idx_off, bo
     return;  // shadow-only mode (host tests without a mock): nothing to emit
   }
   const ShadowState& sh = shadow();
+
+  // Jak X car paint: a pool texture without a shadow is attached -- there is no image to
+  // bind, and drawing would land on whatever target was bound before
+  if (draw_target_unbacked()) {
+    ++g_skipped_unbacked_count;
+    return;
+  }
 
   // 1. pending target switch (queued by bind_framebuffer): emits FIRST, and the new
   // target's size differs -> the viewport + vtx format must be re-derived.
@@ -580,6 +588,12 @@ void flush_pending(u32 mode, int first, int count, u32 idx_type, u64 idx_off, bo
     g_cache.vp = vp;
   }
 
+  // 6b. scissor (Jak X split screen). Not cached: a target switch or a new list may have
+  // replaced it. Nothing is emitted unless the scissor test was ever enabled.
+  if (scissor_used()) {
+    e->set_scissor(scissor_rect());
+  }
+
   // 7. vtx format, from the CURRENT VAO; attribs captured their buffer at
   // glVertexAttribPointer time (T104b). dkgl review: one DkVtxBufferState per DISTINCT
   // buffer (OceanTexture_PC: static positions + dynamic data in one VAO); the attribs of
@@ -722,10 +736,15 @@ void flush_pending(u32 mode, int first, int count, u32 idx_type, u64 idx_off, bo
     }
     ++n_bound_units;
     u32 dk_id;
-    if (gl_id >= kTexIdBase) {
-      dk_id = materialized_dk_tex(gl_id);
+    // Jak X car paint: a painted pool texture reads its shadow (params stay the pool's)
+    const u32 sample_id = sampled_tex_id(gl_id);
+    if (sample_id != gl_id) {
+      note_pool_draw(gl_id);
+    }
+    if (sample_id >= kTexIdBase) {
+      dk_id = materialized_dk_tex(sample_id);
       if (dk_id == 0) {
-        dk_id = resolve_texture_id(gl_id);  // materialize on demand
+        dk_id = resolve_texture_id(sample_id);  // materialize on demand
       }
     } else {
       dk_id = gl_id;  // pool path: the binding IS a raw dktexgpu id
@@ -735,9 +754,9 @@ void flush_pending(u32 mode, int first, int count, u32 idx_type, u64 idx_off, bo
       // white-box-Jak symptom after area transitions.
       note_pool_draw(gl_id);
     }
-    if (texture_needs_barrier(gl_id)) {
+    if (texture_needs_barrier(sample_id)) {
       e->barrier_before_sample();
-      texture_barrier_sent(gl_id);
+      texture_barrier_sent(sample_id);
     }
     if (g_cache.valid && g_cache.tex_gl[unit] == gl_id && g_cache.tex_dk[unit] == dk_id) {
       ++g_tex_bind_skips;
@@ -870,6 +889,7 @@ void flush_pending(u32 mode, int first, int count, u32 idx_type, u64 idx_off, bo
     ++g_bad_prim_count;
     return;
   }
+  note_target_drawn();  // Jak X car paint
   if (indexed) {
     e->draw_elements(prim, (u32)count, (u32)idx_off);
   } else {

@@ -6,6 +6,7 @@
 
 #include <array>
 #include <cstring>
+#include <map>
 #include <string>
 #include <utility>
 #include <vector>
@@ -203,6 +204,8 @@ class MockEmitter : public Emitter {
     log += "viewport;";
     viewport_states.push_back(vp);
   }
+  std::vector<DkScissor> scissor_states;  // Jak X split screen (not in the order log)
+  void set_scissor(const DkScissor& sc) override { scissor_states.push_back(sc); }
   u32 last_vtx_bufs = 0;
   void set_vtx_format(const DkVtxAttribState*, u32, const DkVtxBufferState*, const u64*,
                       const u32*, u32 n_bufs) override {
@@ -347,11 +350,13 @@ TEST(DkglState, PrimitiveRestartCapUnknownCapsPendingClear) {
   EXPECT_TRUE(is_enabled(gl::PRIMITIVE_RESTART));
   disable(gl::PRIMITIVE_RESTART);
   EXPECT_FALSE(is_enabled(gl::PRIMITIVE_RESTART));
-  // SCISSOR_TEST (and any other cap): counted, answered false, never crashes
+  // any unsupported cap (GL_CULL_FACE): counted, answered false, never crashes
+  // (SCISSOR_TEST is supported since the Jak X split screen: DkglScissor below)
   const u64 before = unknown_cap_count();
-  enable(gl::SCISSOR_TEST);
-  disable(gl::SCISSOR_TEST);
-  EXPECT_FALSE(is_enabled(gl::SCISSOR_TEST));
+  constexpr u32 kCullFace = 0x0B44;
+  enable(kCullFace);
+  disable(kCullFace);
+  EXPECT_FALSE(is_enabled(kCullFace));
   EXPECT_EQ(unknown_cap_count(), before + 3);
   // glClear bits are recorded and die with the frame if never flushed
   clear(gl::COLOR_BUFFER_BIT | gl::DEPTH_BUFFER_BIT);
@@ -1520,4 +1525,359 @@ TEST(DkglState, Shadow2DarkenPassUsesRevSub) {
   ASSERT_FALSE(mock.color_masks.empty());
   EXPECT_EQ(mock.color_masks.back(), 0xFu);
   set_emitter(nullptr);
+}
+
+// ---- Jak X car paint (AI-assisted): shadow render targets for pool textures ------------
+namespace {
+struct FakePool {
+  static inline std::map<u32, std::pair<u32, u32>> live;
+  static inline std::vector<u32> released;
+  static bool size(u32 id, u32* w, u32* h) {
+    const auto it = live.find(id);
+    if (it == live.end()) {
+      return false;
+    }
+    *w = it->second.first;
+    *h = it->second.second;
+    return true;
+  }
+  static void release(u32 dk_id) { released.push_back(dk_id); }
+};
+constexpr ForeignTexHooks kFakeHooks{FakePool::size, FakePool::release};
+
+// the scripted state of CarTextureRenderer: FBO, quad, car_texture_layer program
+struct CarScript {
+  u32 fbo = 0, vao = 0, vbo = 0, prog = 0;
+  CarScript() {
+    gen_framebuffers(1, &fbo);
+    gen_vertex_arrays(1, &vao);
+    gen_buffers(1, &vbo);
+    bind_vertex_array(vao);
+    bind_buffer(gl::ARRAY_BUFFER, vbo);
+    static const float quad[8] = {-1, -1, -1, 1, 1, -1, 1, 1};
+    buffer_data(gl::ARRAY_BUFFER, sizeof(quad), quad, gl::STATIC_DRAW);
+    enable_vertex_attrib_array(0);
+    vertex_attrib_pointer(0, 2, gl::FLOAT, false, 8, nullptr);
+    bind_buffer(gl::ARRAY_BUFFER, 0);
+    bind_vertex_array(0);
+    prog = build_hinted_program("car_texture_layer");
+  }
+  bool attach(u32 tex) {
+    bind_framebuffer(fbo);
+    return framebuffer_texture_2d(gl::FRAMEBUFFER, gl::COLOR_ATTACHMENT0, tex, 0);
+  }
+  void layer(u32 source) {
+    use_program(prog);
+    active_texture(gl::TEXTURE0);
+    bind_texture(source);
+    bind_vertex_array(vao);
+    draw_arrays(gl::TRIANGLE_STRIP, 0, 4);
+    bind_vertex_array(0);
+  }
+  ~CarScript() {
+    bind_framebuffer(0);
+    delete_framebuffers(1, &fbo);
+    delete_vertex_arrays(1, &vao);
+    delete_buffers(1, &vbo);
+  }
+};
+u32 tex_size(u32 name, u32 pname) {
+  active_texture(gl::TEXTURE0);
+  bind_texture(name);
+  int v = -1;
+  get_tex_level_parameter(0, pname, &v);
+  return (u32)v;
+}
+// the last image bound on unit 0 (other units keep earlier tests' bindings)
+u32 unit0_tex(const MockEmitter& mock) {
+  for (auto it = mock.tex_binds.rbegin(); it != mock.tex_binds.rend(); ++it) {
+    if ((*it)[0] == 0) {
+      return (*it)[1];
+    }
+  }
+  return 0;
+}
+u32 host_dk(u32 gl_id) {
+  return kTexIdBase + 0x1000 + (gl_id - kTexIdBase);
+}
+}  // namespace
+
+// Jak 1-3 never install the hooks: a pool texture stays a pool texture everywhere
+TEST(DkglCarPaint, InertWithoutHooks) {
+  MockEmitter mock;
+  set_emitter(&mock);
+  set_foreign_tex_hooks(nullptr);
+  CarScript car;
+  EXPECT_FALSE(car.attach(100));
+  EXPECT_EQ(shadow_texture_count(), 0u);
+  EXPECT_FALSE(draw_target_unbacked());
+  EXPECT_EQ(sampled_tex_id(100), 100u);
+  EXPECT_EQ(resolve_texture_id(100), 100u);
+  EXPECT_EQ(tex_size(100, gl::TEXTURE_WIDTH), (u32)-1);  // still writes nothing
+  EXPECT_FALSE(tex_image_2d(0, gl::RGBA, 64, 64, gl::RGBA, gl::UNSIGNED_BYTE, nullptr));
+  EXPECT_EQ(mock.draws_a, 0u);  // attaching emitted no copy
+  pending_target_consumed();
+  set_emitter(nullptr);
+}
+
+TEST(DkglCarPaint, ShadowCreatedCopiedAndSampled) {
+  MockEmitter mock;
+  set_emitter(&mock);
+  frame_begin();
+  FakePool::live = {{100, {64, 32}}, {101, {16, 16}}};
+  FakePool::released.clear();
+  set_foreign_tex_hooks(&kFakeHooks);
+  {
+    CarScript car;
+    begin_bucket();
+    // state the copy draw must put back
+    viewport(1, 2, 3, 4);
+    enable(gl::BLEND);
+    enable(gl::DEPTH_TEST);
+    color_mask(true, true, true, false);
+    use_program(car.prog);
+    active_texture(gl::TEXTURE0 + 2);
+    bind_texture(101);
+    EXPECT_EQ(tex_size(100, gl::TEXTURE_WIDTH), 64u);
+    EXPECT_EQ(tex_size(100, gl::TEXTURE_HEIGHT), 32u);
+    EXPECT_EQ(sampled_tex_id(100), 100u);  // nothing drawn yet
+    active_texture(gl::TEXTURE0 + 2);
+
+    ASSERT_TRUE(car.attach(100));
+    const u32 sh = shadow_gl_of(100);
+    ASSERT_GE(sh, kTexIdBase + 1);
+    EXPECT_EQ(shadow_texture_count(), 1u);
+    // the copy: one draw into the shadow, sampling the ORIGINAL
+    ASSERT_EQ(mock.draws_a, 1u);
+    ASSERT_FALSE(mock.offscreen_ids.empty());
+    EXPECT_EQ(mock.offscreen_ids.back(), host_dk(sh));
+    ASSERT_FALSE(mock.tex_binds.empty());
+    EXPECT_EQ(unit0_tex(mock), 100u);
+    EXPECT_EQ(mock.viewport_states.back().width, 64.f);
+    EXPECT_EQ(mock.viewport_states.back().height, 32.f);
+    EXPECT_EQ(shadow().vp_w, 3);
+    EXPECT_TRUE(shadow().blend);
+    EXPECT_TRUE(shadow().depth_test);
+    EXPECT_EQ(shadow().color_mask, 7u);
+    EXPECT_EQ(bound_program(), car.prog);
+    EXPECT_EQ(active_unit(), 2u);
+    EXPECT_EQ(bound_vertex_array(), 0u);
+    // while it is the render target, the pool id still reads the original
+    EXPECT_EQ(sampled_tex_id(100), 100u);
+    EXPECT_EQ(tex_size(100, gl::TEXTURE_WIDTH), 64u);
+
+    disable(gl::BLEND);
+    car.layer(101);
+    EXPECT_EQ(mock.draws_a, 2u);
+    EXPECT_EQ(unit0_tex(mock), 101u);
+    // mips: GL binds the POOL id and generates -> the shadow's chain (64 -> 7 levels)
+    bind_texture(100);
+    generate_mips_flush(100);
+    ASSERT_EQ(mock.mip_calls.size(), 1u);
+    EXPECT_EQ(mock.mip_calls[0].dk_tex_id, host_dk(sh));
+    EXPECT_EQ(mock.mip_calls[0].levels, 7u);
+
+    bind_framebuffer(0);
+    EXPECT_EQ(sampled_tex_id(100), sh);
+    EXPECT_EQ(resolve_texture_id(100), host_dk(sh));
+    EXPECT_EQ(sampled_tex_id(101), 101u);
+    // a later draw that binds the pool id samples the shadow, behind a barrier
+    const u32 barriers = mock.barrier_count;
+    begin_bucket();
+    car.layer(100);
+    EXPECT_EQ(unit0_tex(mock), host_dk(sh));
+    EXPECT_EQ(mock.barrier_count, barriers + 1);
+
+    // attaching again: no second shadow, no second copy
+    const u32 draws = mock.draws_a;
+    ASSERT_TRUE(car.attach(100));
+    EXPECT_EQ(shadow_gl_of(100), sh);
+    EXPECT_EQ(mock.draws_a, draws);
+    bind_framebuffer(0);
+
+    // the original dies: the shadow goes with it, through the release hook
+    FakePool::live.erase(100);
+    frame_begin();
+    EXPECT_EQ(shadow_texture_count(), 0u);
+    ASSERT_EQ(FakePool::released.size(), 1u);
+    EXPECT_EQ(FakePool::released[0], host_dk(sh));
+    EXPECT_EQ(sampled_tex_id(100), 100u);
+  }
+  set_foreign_tex_hooks(nullptr);
+  pending_target_consumed();
+  set_emitter(nullptr);
+}
+
+// switching the attachment on one FBO is not a leave: the draw itself arms the barrier
+TEST(DkglCarPaint, AttachmentSwitchStillBarriers) {
+  MockEmitter mock;
+  set_emitter(&mock);
+  frame_begin();
+  FakePool::live = {{100, {32, 32}}, {101, {32, 32}}, {102, {32, 32}}};
+  set_foreign_tex_hooks(&kFakeHooks);
+  {
+    CarScript car;
+    ASSERT_TRUE(car.attach(100));
+    car.layer(102);
+    ASSERT_TRUE(car.attach(101));
+    const u32 barriers = mock.barrier_count;
+    car.layer(100);  // paint 101 from the freshly painted 100
+    EXPECT_EQ(unit0_tex(mock), host_dk(shadow_gl_of(100)));
+    EXPECT_EQ(mock.barrier_count, barriers + 1);
+    bind_framebuffer(0);
+  }
+  set_foreign_tex_hooks(nullptr);
+  pending_target_consumed();
+  set_emitter(nullptr);
+}
+
+// CarTextureRenderer asks for the size, and grows a too-small texture with glTexImage2D
+TEST(DkglCarPaint, BiggerSizeFromTexImage) {
+  MockEmitter mock;
+  set_emitter(&mock);
+  frame_begin();
+  FakePool::live = {{100, {32, 32}}};
+  FakePool::released.clear();
+  set_foreign_tex_hooks(&kFakeHooks);
+  {
+    CarScript car;
+    active_texture(gl::TEXTURE0);
+    bind_texture(100);
+    ASSERT_TRUE(tex_image_2d(0, gl::RGBA, 128, 64, gl::RGBA, gl::UNSIGNED_BYTE, nullptr));
+    EXPECT_EQ(tex_size(100, gl::TEXTURE_WIDTH), 128u);
+    EXPECT_EQ(shadow_texture_count(), 0u);  // a size, no image yet
+    ASSERT_TRUE(car.attach(100));
+    EXPECT_EQ(mock.viewport_states.back().width, 128.f);
+    EXPECT_EQ(tex_size(100, gl::TEXTURE_HEIGHT), 64u);
+    bind_framebuffer(0);
+    // a different size later replaces the shadow and frees the old image
+    const u32 old = shadow_gl_of(100);
+    active_texture(gl::TEXTURE0);
+    bind_texture(100);
+    ASSERT_TRUE(tex_image_2d(0, gl::RGBA, 256, 256, gl::RGBA, gl::UNSIGNED_BYTE, nullptr));
+    ASSERT_EQ(FakePool::released.size(), 1u);
+    EXPECT_EQ(FakePool::released[0], host_dk(old));
+    ASSERT_TRUE(car.attach(100));
+    EXPECT_EQ(tex_size(100, gl::TEXTURE_WIDTH), 256u);
+    bind_framebuffer(0);
+  }
+  set_foreign_tex_hooks(nullptr);
+  EXPECT_EQ(shadow_texture_count(), 0u);
+  pending_target_consumed();
+  set_emitter(nullptr);
+}
+
+TEST(DkglCarPaint, CapSkipsDrawsInsteadOfHittingAnotherTarget) {
+  MockEmitter mock;
+  set_emitter(&mock);
+  frame_begin();
+  FakePool::live.clear();
+  for (u32 i = 0; i <= kMaxShadowTextures; ++i) {
+    FakePool::live[500 + i] = {4, 4};
+  }
+  set_foreign_tex_hooks(&kFakeHooks);
+  {
+    CarScript car;
+    // the mock arena is small: no emitter while filling the table
+    set_emitter(nullptr);
+    for (u32 i = 0; i < kMaxShadowTextures; ++i) {
+      ASSERT_TRUE(car.attach(500 + i));
+    }
+    EXPECT_EQ(shadow_texture_count(), kMaxShadowTextures);
+    set_emitter(&mock);
+    pending_target_consumed();
+    EXPECT_FALSE(car.attach(500 + kMaxShadowTextures));
+    EXPECT_EQ(shadow_texture_count(), kMaxShadowTextures);
+    EXPECT_TRUE(draw_target_unbacked());
+    const u32 draws = mock.draws_a;
+    const u64 skipped = skipped_draw_count();
+    car.layer(500);
+    EXPECT_EQ(mock.draws_a, draws);
+    EXPECT_EQ(skipped_draw_count(), skipped + 1);
+    bind_framebuffer(0);
+    EXPECT_FALSE(draw_target_unbacked());
+  }
+  set_foreign_tex_hooks(nullptr);
+  EXPECT_EQ(shadow_texture_count(), 0u);
+  pending_target_consumed();
+  set_emitter(nullptr);
+}
+
+// Jak X split screen: glScissor / GL_SCISSOR_TEST with GL semantics.
+namespace {
+struct ScissorScript {
+  u32 vao = 0, vbo = 0;
+  ScissorScript() {
+    gen_vertex_arrays(1, &vao);
+    bind_vertex_array(vao);
+    gen_buffers(1, &vbo);
+    bind_buffer(gl::ARRAY_BUFFER, vbo);
+    const float d[32] = {0.f};
+    buffer_data(gl::ARRAY_BUFFER, sizeof(d), d, 0);
+    enable_vertex_attrib_array(0);
+    vertex_attrib_pointer(0, 2, gl::FLOAT, true, 0, (void*)0);
+    use_program(build_hinted_program("ocean_common"));
+  }
+  void draw() { draw_arrays(gl::TRIANGLES, 0, 3); }
+};
+}  // namespace
+
+TEST(DkglScissor, NothingIsEmittedUntilTheTestIsEnabled) {
+  MockEmitter mock;
+  set_emitter(&mock);
+  reset_scissor_for_tests();
+  frame_begin();
+  begin_bucket();
+  ScissorScript s;
+  scissor(1, 2, 3, 4);  // the box alone changes nothing (Jak 1-3 command streams unchanged)
+  disable(gl::SCISSOR_TEST);
+  EXPECT_FALSE(is_enabled(gl::SCISSOR_TEST));
+  s.draw();
+  EXPECT_FALSE(scissor_used());
+  EXPECT_TRUE(mock.scissor_states.empty());
+  set_emitter(nullptr);
+}
+
+TEST(DkglScissor, EnabledBoxThenWholeTargetAgain) {
+  MockEmitter mock;
+  set_emitter(&mock);
+  reset_scissor_for_tests();
+  frame_begin();
+  begin_bucket();
+  ScissorScript s;
+  enable(gl::SCISSOR_TEST);
+  EXPECT_TRUE(is_enabled(gl::SCISSOR_TEST));
+  scissor(0, 360, 1280, 360);
+  int box[4] = {};
+  get_integerv(gl::SCISSOR_BOX, box);
+  EXPECT_EQ(box[1], 360);
+  EXPECT_EQ(box[2], 1280);
+  s.draw();
+  ASSERT_EQ(mock.scissor_states.size(), 1u);
+  EXPECT_EQ(mock.scissor_states[0].y, 360u);
+  EXPECT_EQ(mock.scissor_states[0].height, 360u);
+  disable(gl::SCISSOR_TEST);
+  s.draw();
+  ASSERT_EQ(mock.scissor_states.size(), 2u);
+  EXPECT_EQ(mock.scissor_states[1].x, 0u);
+  EXPECT_EQ(mock.scissor_states[1].y, 0u);
+  EXPECT_EQ(mock.scissor_states[1].width, kScissorUnclipped);
+  EXPECT_EQ(mock.scissor_states[1].height, kScissorUnclipped);
+  reset_scissor_for_tests();
+  set_emitter(nullptr);
+}
+
+TEST(DkglScissor, BoxOutsideTheTargetIsClippedNotWrapped) {
+  reset_scissor_for_tests();
+  enable(gl::SCISSOR_TEST);
+  scissor(-10, -100, 50, 120);
+  auto r = scissor_rect();
+  EXPECT_EQ(r.x, 0u);
+  EXPECT_EQ(r.y, 0u);
+  EXPECT_EQ(r.width, 40u);
+  EXPECT_EQ(r.height, 20u);
+  scissor(0, -500, 100, 100);  // completely below the target: draws nothing
+  r = scissor_rect();
+  EXPECT_EQ(r.height, 0u);
+  reset_scissor_for_tests();
 }

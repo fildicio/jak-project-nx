@@ -41,3 +41,12 @@ Roles: Claude Opus = architect, reviewer, tester. Sonnet 5.6 = coder. Qwen is no
 | 6 | Jak X runs on the Mac (needs the ISO) | boot, menu, one race |
 | 7 | Switch build, scripts, native bucket tables, dkgl additions | bucket-table tests, `check-switch.sh` x3 |
 | 8 | Split-screen, then movies (FFmpeg) | scissor and viewport tests |
+
+## Status
+- 1-6 done (d146b91af). 7 done, not on hardware (f38d94782): 1146 tests pass, all four Switch builds pass.
+- 7c car paint and 8a split-screen done, not on hardware. Off-switch for car paint: `gk_dkgl_nocarpaint.txt`.
+  Known gaps in split-screen: no sprite distortion or glow, no low-res particle layer.
+  Look first on hardware: are the two halves the right way up (scissor origin), are draws dropped (logs)?
+- Running: 8b movies (`../jak-project-jakx-fmv`, branch `jakx-fmv`).
+- `ArithmeticTests.Functions` crashes at random on this Mac with the original code too (21 of 25 runs): not a regression.
+- To check later: Jak 3 may draw TIE alpha/water twice (native TieDk and dkgl). Seen in code only, not touched.

@@ -17,6 +17,7 @@ constexpr u32 CONST_COLOR = 0x8001;  // T106 blend factor map (brief)
 constexpr u32 FUNC_ADD = 0x8006, FUNC_SUBTRACT = 0x800A, FUNC_REVERSE_SUBTRACT = 0x800B;
 // caps
 constexpr u32 BLEND = 0x0BE2, DEPTH_TEST = 0x0B71, SCISSOR_TEST = 0x0C11;
+constexpr u32 SCISSOR_BOX = 0x0C10;
 // dkgl review (AI-assisted): GL_PRIMITIVE_RESTART is 0x8F9D (0x8558 is the NV extension
 // enum), and this glad redefines it as GL_PRIMITIVE_RESTART_FIXED_INDEX (0x8D69) under some
 // configurations -- accept both, or the ocean's strips join into screen-wide triangles.
@@ -40,6 +41,7 @@ constexpr u32 RGBA = 0x1908, RGBA8 = 0x8058, RGB = 0x1907, RED = 0x1903;
 constexpr u32 UNSIGNED_INT_8_8_8_8_REV = 0x8367, UNSIGNED_BYTE_TYPE = UNSIGNED_BYTE;
 // textures
 constexpr u32 TEXTURE_2D = 0x0DE1;
+constexpr u32 TEXTURE_WIDTH = 0x1000, TEXTURE_HEIGHT = 0x1001;  // Jak X car paint
 constexpr u32 TEXTURE_MIN_FILTER = 0x2801, TEXTURE_MAG_FILTER = 0x2800;
 constexpr u32 TEXTURE_WRAP_S = 0x2802, TEXTURE_WRAP_T = 0x2803;
 constexpr u32 NEAREST = 0x2600, LINEAR = 0x2601;

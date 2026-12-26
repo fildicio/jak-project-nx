@@ -2,6 +2,7 @@
 // SpriteDk.cpp) into the frame command buffer after merc. Same rules as dk_merc_record.cpp:
 // called from present_frame, never submits. Vertices/indices/params live in SpriteDk's GPU ring.
 #include "game/graphics/deko3d_renderer/SpriteDk.h"
+#include "game/graphics/deko3d_renderer/dk_jakx_split.h"
 
 #if defined(__SWITCH__)
 #include <deko3d.h>
@@ -177,9 +178,13 @@ void set_early_z(bool on) {
   s_early_z = on;
 }
 
-void record_world(int fb_w, int fb_h) {
+void record_world(int fb_w, int fb_h, int view) {
   const FrameDraws& f = frame_draws();
   if (f.draws.empty() || !dkdev::sprite_shaders_loaded()) {
+    return;
+  }
+  const auto& views = dkjakx::record_views();
+  if (view == 1 && f.params_gpu_vp1 == 0) {
     return;
   }
   DkCmdBuf cb = dkdev::cmd_handle();
@@ -187,11 +192,19 @@ void record_world(int fb_w, int fb_h) {
 
   // FIX 177: decided before any state is bound (creating the layer submits its own commands)
   const LowresRun run = pick_lowres_run(f.draws);
-  const bool lowres =
-      lowres_decide(run.cover, fb_w, fb_h) && run.count > 0 && lowres_ready(fb_w, fb_h);
+  const bool lowres = !views.split() &&  // the layer covers the whole screen
+                      lowres_decide(run.cover, fb_w, fb_h) && run.count > 0 &&
+                      lowres_ready(fb_w, fb_h);
 
-  DkViewport vp = {0.0f, 0.0f, (float)fb_w, (float)fb_h, 0.0f, 1.0f};
+  const auto rects = dkjakx::view_rects(views, view, fb_w, fb_h);  // whole screen unless split
+  DkViewport vp = {(float)rects.viewport.x, (float)rects.viewport.y, (float)rects.viewport.w,
+                   (float)rects.viewport.h, 0.0f, 1.0f};
   dkCmdBufSetViewports(cb, 0, &vp, 1);
+  if (views.split()) {
+    DkScissor sc = {(uint32_t)rects.scissor.x, (uint32_t)rects.scissor.y,
+                    (uint32_t)rects.scissor.w, (uint32_t)rects.scissor.h};
+    dkCmdBufSetScissors(cb, 0, &sc, 1);
+  }
   DkShader vsh = dkdev::sprite_vsh();
   DkShader fsh = dkdev::sprite_fsh();
   DkShader const* sh[] = {&vsh, &fsh};
@@ -215,7 +228,8 @@ void record_world(int fb_w, int fb_h) {
   bind_sprite_state();
   dkCmdBufSetPrimitiveRestart(cb, true, UINT32_MAX);
   dkCmdBufBindVtxBuffer(cb, 0, f.vert_gpu, f.vert_bytes);
-  dkCmdBufBindUniformBuffer(cb, DkStage_Vertex, 7, f.params_gpu, kVertParamBytes);
+  dkCmdBufBindUniformBuffer(cb, DkStage_Vertex, 7, view == 1 ? f.params_gpu_vp1 : f.params_gpu,
+                            kVertParamBytes);
 
   const dkpipe::PipelineDesc* bound = nullptr;
   uint64_t bound_frag = 0;
@@ -235,6 +249,9 @@ void record_world(int fb_w, int fb_h) {
   };
   for (size_t i = 0; i < f.draws.size(); i++) {
     const DrawCmd& c = f.draws[i];
+    if (c.view != view) {
+      continue;
+    }
     const bool want_layer = lowres && i >= run.first && i < run.first + run.count;
     if (want_layer != in_layer) {
       switch_layer(want_layer);
@@ -285,6 +302,10 @@ void record_world(int fb_w, int fb_h) {
   }
   if (in_layer) {
     switch_layer(false);
+  }
+  if (views.split()) {
+    DkScissor sc = {0, 0, (uint32_t)fb_w, (uint32_t)fb_h};
+    dkCmdBufSetScissors(cb, 0, &sc, 1);
   }
   s_lr_frames += lowres ? 1 : 0;
   s_frames++;

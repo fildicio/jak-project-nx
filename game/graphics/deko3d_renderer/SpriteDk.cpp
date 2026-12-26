@@ -31,7 +31,8 @@ constexpr int kSlots = 3;                           // ring slots, same reason a
 std::vector<Vertex> s_verts;
 std::vector<uint32_t> s_idx;
 std::vector<Batch> s_batches;
-SpriteVertParams s_params;
+SpriteVertParams s_view_params[2];  // per viewport (Jak X split screen; else only [0])
+int s_view = 0;                     // viewport of the bucket being walked
 CaptureStats s_stats;
 FrameDraws s_frame;
 
@@ -79,6 +80,7 @@ void flush(bool hud) {
     bt.idx_first = (uint32_t)s_idx.size();
     bt.idx_count = (uint32_t)b.ids.size();
     bt.tex_id = b.tex_id;
+    bt.view = (uint8_t)s_view;
     bt.mode = (uint32_t)(key & 0xffffffff);
     bt.hud = hud;
     s_idx.insert(s_idx.end(), b.ids.begin(), b.ids.end());
@@ -282,7 +284,7 @@ void walk_tex_bucket(const void* data, uint32_t slot, uint32_t next, UploadFn up
 }
 
 // GL Sprite3::render_jak1 / render_jak2 minus the draws. Fills s_verts / s_idx / s_batches /
-// s_params. jak2 differences: no CALL when sprites didn't run (the bucket simply ends), the
+// s_view_params[s_view]. jak2 differences: no CALL when sprites didn't run (the bucket simply ends), the
 // bigger SpriteFrameData, matrix -1 glow sprites skipped, and a glow section after the HUD
 // (T126: handed to the GL GlowRenderer running through dkgl, see GlowFn).
 void walk_sprite_bucket(const void* data, uint32_t slot, uint32_t next) {
@@ -352,26 +354,26 @@ void walk_sprite_bucket(const void* data, uint32_t slot, uint32_t next) {
   Sprite3DMatrixData m3;
   memcpy(&m3, mat.data, sizeof(m3));
 
-  memset(&s_params, 0, sizeof(s_params));
-  memcpy(s_params.hvdf_offset, m3.hvdf_offset.data(), 16);
-  memcpy(s_params.camera, m3.camera.data(), 64);
-  memcpy(s_params.basis_x, fd.basis_x.data(), 16);
-  memcpy(s_params.basis_y, fd.basis_y.data(), 16);
+  memset(&s_view_params[s_view], 0, sizeof(s_view_params[s_view]));
+  memcpy(s_view_params[s_view].hvdf_offset, m3.hvdf_offset.data(), 16);
+  memcpy(s_view_params[s_view].camera, m3.camera.data(), 64);
+  memcpy(s_view_params[s_view].basis_x, fd.basis_x.data(), 16);
+  memcpy(s_view_params[s_view].basis_y, fd.basis_y.data(), 16);
   for (int i = 0; i < 8; i++) {
-    memcpy(s_params.xy_array[i], fd.xy_array[i].data(), 16);
+    memcpy(s_view_params[s_view].xy_array[i], fd.xy_array[i].data(), 16);
   }
   for (int i = 0; i < 4; i++) {
-    memcpy(s_params.xyz_array[i], fd.xyz_array[i].data(), 16);
-    memcpy(s_params.st_array[i], fd.st_array[i].data(), 16);
+    memcpy(s_view_params[s_view].xyz_array[i], fd.xyz_array[i].data(), 16);
+    memcpy(s_view_params[s_view].st_array[i], fd.st_array[i].data(), 16);
   }
-  s_params.consts0[0] = fd.pfog0;
-  s_params.consts0[1] = fd.fog_min;
-  s_params.consts0[2] = fd.fog_max;
-  s_params.consts0[3] = fd.min_scale;
-  s_params.consts1[0] = fd.max_scale;
-  s_params.consts1[1] = fd.deg_to_rad;
-  s_params.consts1[2] = fd.inv_area;
-  s_params.consts1[3] = s_near_fade_end;
+  s_view_params[s_view].consts0[0] = fd.pfog0;
+  s_view_params[s_view].consts0[1] = fd.fog_min;
+  s_view_params[s_view].consts0[2] = fd.fog_max;
+  s_view_params[s_view].consts0[3] = fd.min_scale;
+  s_view_params[s_view].consts1[0] = fd.max_scale;
+  s_view_params[s_view].consts1[1] = fd.deg_to_rad;
+  s_view_params[s_view].consts1[2] = fd.inv_area;
+  s_view_params[s_view].consts1[3] = s_near_fade_end;
 
   static SpriteVecData2d vec[kSpritesPerChunk];
   static AdGifData adgif[kSpritesPerChunk];
@@ -405,10 +407,10 @@ void walk_sprite_bucket(const void* data, uint32_t slot, uint32_t next) {
   }
   SpriteHudMatrixData hm;
   memcpy(&hm, hud.data, sizeof(hm));
-  memcpy(s_params.hud_matrix, hm.matrix.data(), 64);
-  memcpy(s_params.hud_hvdf_offset, hm.hvdf_offset.data(), 16);
+  memcpy(s_view_params[s_view].hud_matrix, hm.matrix.data(), 64);
+  memcpy(s_view_params[s_view].hud_hvdf_offset, hm.hvdf_offset.data(), 16);
   for (int i = 0; i < 75; i++) {
-    memcpy(s_params.hud_hvdf_user[i], hm.user_hvdf[i].data(), 16);
+    memcpy(s_view_params[s_view].hud_hvdf_user[i], hm.user_hvdf[i].data(), 16);
   }
   while (looks_like_2d_chunk_start(d)) {
     uint32_t count = 0;
@@ -480,6 +482,20 @@ uint64_t frag_params(Slot* s, float amin, float amax) {
   return gpu;
 }
 
+// Jak X split screen: player 2 has its own particles bucket with its own camera. No data there
+// (single player) = nothing captured.
+void walk_second_view(const void* data, uint32_t buckets_base, int bucket) {
+  if (bucket < 0) {
+    return;
+  }
+  s_buckets.clear();
+  s_bucket_order.clear();
+  s_view = 1;
+  const uint32_t slot = buckets_base + 16 * bucket;
+  walk_sprite_bucket(data, slot, slot + 16);
+  s_view = 0;
+}
+
 }  // namespace
 
 // J3 (AI-assisted, jak3 bringup): the one jak3-specific sprite behaviour -- the flag&0x30
@@ -506,7 +522,9 @@ void capture_chain(const void* data,
                    bool head_call,
                    AnimFn anim,
                    GlowFn glow,
-                   DistortFn distort) {
+                   DistortFn distort,
+                   int sprite_bucket_vp1) {
+  s_view = 0;
   s_verts.clear();
   s_idx.clear();
   s_batches.clear();
@@ -557,6 +575,7 @@ void capture_chain(const void* data,
       if (read_sprites) {
         const uint32_t slot = buckets_base + 16 * sprite_bucket;
         walk_sprite_bucket(data, slot, slot + 16);
+        walk_second_view(data, buckets_base, sprite_bucket_vp1);
       }
     }
     if (hook) {
@@ -574,6 +593,7 @@ void capture_chain(const void* data,
     if (read_sprites) {
       const uint32_t slot = buckets_base + 16 * sprite_bucket;
       walk_sprite_bucket(data, slot, slot + 16);
+      walk_second_view(data, buckets_base, sprite_bucket_vp1);
     }
   }
 }
@@ -590,8 +610,8 @@ const std::vector<uint32_t>& captured_indices() {
 const std::vector<Batch>& captured_batches() {
   return s_batches;
 }
-const SpriteVertParams& captured_params() {
-  return s_params;
+const SpriteVertParams& captured_params(int view) {
+  return s_view_params[view];
 }
 const FrameDraws& frame_draws() {
   return s_frame;
@@ -771,7 +791,11 @@ void build_frame() {
   s_build++;
   const uint32_t vbytes = (uint32_t)(s_verts.size() * sizeof(Vertex));
   const uint32_t ibytes = (uint32_t)(s_idx.size() * 4);
-  const uint32_t need = vbytes + ibytes + 0x200 + kVertParamBytes +
+  bool second = false;
+  for (const Batch& b : s_batches) {
+    second = second || b.view == 1;
+  }
+  const uint32_t need = vbytes + ibytes + 0x200 + (second ? 2 : 1) * kVertParamBytes +
                         (uint32_t)s_batches.size() * 2 * kFragParamBytes;
   Slot* ring = slot_begin(need);
   uint64_t vgpu = 0, igpu = 0, pgpu = 0;
@@ -784,7 +808,17 @@ void build_frame() {
   }
   memcpy(v, s_verts.data(), vbytes);
   memcpy(ix, s_idx.data(), ibytes);
-  memcpy(p, &s_params, sizeof(s_params));
+  memcpy(p, &s_view_params[0], sizeof(s_view_params[0]));
+  if (second) {
+    uint64_t pgpu1 = 0;
+    uint8_t* p1 = slot_alloc(ring, kVertParamBytes, &pgpu1);
+    if (p1 == nullptr) {
+      s_frame.dropped = s_frame.sprites;
+      return;
+    }
+    memcpy(p1, &s_view_params[1], sizeof(s_view_params[1]));
+    s_frame.params_gpu_vp1 = pgpu1;
+  }
   s_frame.vert_gpu = vgpu;
   s_frame.vert_bytes = vbytes;
   s_frame.params_gpu = pgpu;
@@ -810,9 +844,10 @@ void build_frame() {
     c.clamp_t = st.clamp_t;
     c.filt = st.filt;
     c.hud = b.hud;
+    c.view = b.view;
     if (s_lowres != LowresMode::Off && lowres_eligible(c)) {  // FIX 177
       for (uint32_t i = 0; i + 4 < b.idx_count; i += 5) {
-        c.cover += sprite_cover(s_params, &s_verts[s_idx[b.idx_first + i]]);
+        c.cover += sprite_cover(s_view_params[b.view], &s_verts[s_idx[b.idx_first + i]]);
       }
     }
     // GL flush_sprites: world sprites alpha_min 0.016; HUD uses aref + AFAIL second pass.

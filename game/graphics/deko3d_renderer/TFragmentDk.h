@@ -119,7 +119,7 @@ void arm_replay_dump(const char* dir, int frames);
 // AI-assisted: this frame's visibility string (128 * 16 bytes, 1 bit per vis id) of the level a tfrag
 // pass draws, or of level `level`. nullptr = nothing sent, draw everything in view.
 const uint8_t* occlusion_string(int pass);
-const uint8_t* occlusion_string_level(int level);
+const uint8_t* occlusion_string_level(int level, int view = 0);  // view: Jak X split screen
 #if defined(DK_HOST_REPLAY)
 void set_occlusion(bool on);  // tests only
 #endif

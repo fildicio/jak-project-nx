@@ -37,6 +37,7 @@
 #include "game/graphics/opengl_renderer/buckets.h"  // §7.2 phase 1: jak2::BucketId splits
 #include "game/graphics/pipelines/dk_device.h"
 #include "game/graphics/deko3d_renderer/dk_jakx_buckets.h"
+#include "game/graphics/deko3d_renderer/dk_jakx_split.h"
 #include "game/graphics/deko3d_renderer/dk_texture_gpu.h"  // T24: P2.3 dktexgpu telemetry
 #include "game/graphics/deko3d_renderer/TFragmentDk.h"     // T60: tfrag world pass
 #include "game/graphics/deko3d_renderer/HfragDk.h"          // T113: hfrag (mountains)
@@ -364,6 +365,11 @@ void dk_glow(DmaFollower& dma) {
   }
 }
 
+// Jak X split screen: consume the distort section without drawing it.
+void dk_distort_skip(DmaFollower& dma) {
+  dkgl::distort_dma(dma);  // walk-only (no segment open)
+}
+
 // T127 (AI-assisted): jak2 distort section (at the START of bucket 313, before the sprites)
 // -> the GL Sprite3 distort walk + draw through dkgl (scattergun heat haze). Without a
 // capture distort_dma still consumes the section, so the walk continues cleanly.
@@ -616,6 +622,7 @@ struct Gen2NativeSplit {
   int bucket;
   uint8_t module;
   uint8_t range;
+  uint8_t view = 0;  // Jak X split screen
 };
 constexpr int jak2_split_lvl(jak2::BucketId a, jak2::BucketId b, int i) {
   return (int)a + ((int)b - (int)a) * i;
@@ -804,7 +811,8 @@ void record_gen2_dkgl(const Gen2NativeSplit* splits,
                       bool sprite,
                       int sprite_bucket,
                       int fb_w,
-                      int fb_h) {
+                      int fb_h,
+                      int sprite_bucket_vp1 = -1) {
   // AI-assisted: record the staged tod-palette copies (and sky uploads) into THIS frame, like
   // record_tfrag_and_shrub does. Without it begin_deferred_frame() pushed them with a blocking
   // submit every frame (3-5 ms of CPU wait on jak2).
@@ -820,6 +828,7 @@ void record_gen2_dkgl(const Gen2NativeSplit* splits,
     while (world && next_split < split_count && splits[next_split].bucket < before_bucket) {
       const Gen2NativeSplit& s = splits[next_split++];
       prof_unit(unit, 10000 + s.module * 100 + s.range);
+      dkjakx::record_view() = s.view;
       switch (s.module) {
         case 0:
           dktf::record_pass(s.range, fb_w, fb_h);
@@ -849,10 +858,21 @@ void record_gen2_dkgl(const Gen2NativeSplit* splits,
     dkgl::record_glow();  // T126: GL render_jak2/jak3 draws the glow right after the HUD sprites
     sprite_done = true;
   };
+  // Jak X: player 2's particles have their own bucket (records nothing outside split screen)
+  bool sprite_vp1_done = !sprite || sprite_bucket_vp1 < 0;
+  auto record_sprite_vp1 = [&]() {
+    flush_natives(sprite_bucket_vp1);
+    prof_unit(unit, sprite_bucket_vp1);
+    dksprite::record_world(fb_w, fb_h, 1);
+    sprite_vp1_done = true;
+  };
   for (int i = 0; i < dkgl::bucket_count(); ++i) {
     const int b = dkgl::bucket_at(i);
     if (!sprite_done && b > sprite_bucket) {
       record_sprite();
+    }
+    if (!sprite_vp1_done && b > sprite_bucket_vp1) {
+      record_sprite_vp1();
     }
     flush_natives(b);
     prof_unit(unit, b);
@@ -860,6 +880,9 @@ void record_gen2_dkgl(const Gen2NativeSplit* splits,
   }
   if (!sprite_done) {
     record_sprite();
+  }
+  if (!sprite_vp1_done) {
+    record_sprite_vp1();
   }
   flush_natives(1 << 30);  // leftovers (none expected: all splits sit below screen-filter)
   if (s_gpu_prof && unit > 0) {
@@ -884,12 +907,12 @@ void record_jak3_dkgl(int fb_w, int fb_h) {
                    s_dk_jak3_sprite, dksprite::kJak3SpriteBucket, fb_w, fb_h);
 }
 
-// Jak X (AI-assisted): the jak2 walk with the tables of dk_jakx_buckets.h (viewport 0).
+// Jak X (AI-assisted): the jak2 walk with the tables of dk_jakx_buckets.h.
 constexpr auto build_jakx_splits() {
   std::array<Gen2NativeSplit, dkjakx::kNumNativeSplits> t{};
   for (int i = 0; i < dkjakx::kNumNativeSplits; i++) {
     const auto& s = dkjakx::kNativeSplits[i];
-    t[i] = {s.bucket, s.module, s.range};
+    t[i] = {s.bucket, s.module, s.range, s.view};
   }
   return t;
 }
@@ -897,7 +920,8 @@ constexpr auto kJakXNativeSplits = build_jakx_splits();
 
 void record_jakx_dkgl(int fb_w, int fb_h) {
   record_gen2_dkgl(kJakXNativeSplits.data(), dkjakx::kNumNativeSplits, s_dk_jakx_world,
-                   s_dk_jakx_sprite, dksprite::kJakXSpriteBucket, fb_w, fb_h);
+                   s_dk_jakx_sprite, dksprite::kJakXSpriteBucket, fb_w, fb_h,
+                   dkjakx::kSpriteBuckets[1]);
 }
 
 bool dktfrag_present() {
@@ -1554,7 +1578,13 @@ void DkDisplay::render() {
       int tex_count = jak3 ? (int)(sizeof(dksprite::kJak3TexBuckets) / sizeof(int))
                            : (int)(sizeof(dksprite::kJak2TexBuckets) / sizeof(int));
       int sprite_bucket = jak3 ? dksprite::kJak3SpriteBucket : dksprite::kJak2SpriteBucket;
+      // Jak X split screen: the viewport rects (and occlusion) come from the vis bucket.
+      bool split = false;
       if (jakx) {
+        const auto views = dkjakx::parse_vis_bucket(
+            g_dk->chain_data, DmaFollower(g_dk->chain_data, g_dk->chain_offset).current_tag_offset());
+        dkjakx::record_views() = views;
+        split = views.split();
         tex_buckets = dksprite::kJakXTexBuckets.data();
         tex_count = (int)dksprite::kJakXTexBuckets.size();
         sprite_bucket = dksprite::kJakXSpriteBucket;
@@ -1565,8 +1595,11 @@ void DkDisplay::render() {
                               dk_gen2_sprite(),  // read_sprites: particles bucket (313 / 570)
                               false,  // head_call: jak2/jak3 chains have no CALL head
                               dk_texture_anim,  // T125: imm-12 -> GL TextureAnimator (dkgl)
-                              dk_glow,          // T126: glow section -> GL GlowRenderer (dkgl)
-                              dk_distort);      // T127: distort section -> GL distorter (dkgl)
+                              // T126: glow section -> GL GlowRenderer (dkgl). Split screen:
+                              // neither glow nor distort is drawn (both use the whole frame).
+                              split ? nullptr : dk_glow,
+                              split ? dk_distort_skip : dk_distort,
+                              jakx ? dkjakx::kSpriteBuckets[1] : -1);
       if (s_dkgl_interleave) {
         CapLap lap(kCapEnd);  // the dkgl buckets the walk did not reach + frame end
         dkgl::capture_end();

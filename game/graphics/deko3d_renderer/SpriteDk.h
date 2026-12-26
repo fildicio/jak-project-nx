@@ -159,6 +159,7 @@ struct Batch {
   uint32_t tex_id = 0;     // dktexgpu id, 0 = not resolved
   uint32_t mode = 0;       // DrawMode::as_int()
   bool hud = false;        // flush_sprites(double_draw = true)
+  uint8_t view = 0;        // Jak X split screen: which player's sprite bucket
 };
 
 struct DrawCmd {
@@ -173,6 +174,7 @@ struct DrawCmd {
   bool clamp_s = false, clamp_t = false, filt = false;
   bool hud = false;    // HUD icon: always full resolution
   float cover = 0.f;   // FIX 177: estimated screens' worth of pixels (0 when low-res is off)
+  uint8_t view = 0;
 };
 
 struct FrameDraws {
@@ -180,6 +182,7 @@ struct FrameDraws {
   uint64_t vert_gpu = 0;
   uint32_t vert_bytes = 0;
   uint64_t params_gpu = 0;
+  uint64_t params_gpu_vp1 = 0;  // Jak X split screen (0 = no viewport 1 sprites)
   uint32_t sprites = 0;   // quads built
   uint32_t mode3 = 0;     // quads with rendermode 3 (3D sparticles: beams/arcs) this frame
   uint32_t no_tex = 0;    // batches whose VRAM address had no texture (skipped)
@@ -242,12 +245,13 @@ void capture_chain(const void* data,
                    bool head_call = true,  // false = jak2: bucket table at the offset itself
                    AnimFn anim = nullptr,
                    GlowFn glow = nullptr,
-                   DistortFn distort = nullptr);  // T127: jak2 distort section -> dkgl
+                   DistortFn distort = nullptr,   // T127: jak2 distort section -> dkgl
+                   int sprite_bucket_vp1 = -1);   // Jak X: player 2's particles (split screen)
 const CaptureStats& capture_stats();
 const std::vector<Vertex>& captured_vertices();
 const std::vector<uint32_t>& captured_indices();
 const std::vector<Batch>& captured_batches();
-const SpriteVertParams& captured_params();
+const SpriteVertParams& captured_params(int view = 0);
 
 // Render thread, before present: copies the capture into a GPU ring slot.
 void build_frame();
@@ -284,7 +288,8 @@ LowresRun pick_lowres_run(const std::vector<DrawCmd>& draws);
 bool lowres_pays(float cover, int fb_w, int fb_h, bool was_on);
 
 // Switch only: records frame_draws() into the frame command buffer (dk_sprite_record.cpp).
-void record_world(int fb_w, int fb_h);
+// view: only the batches of that viewport (Jak X split screen; everything else is view 0).
+void record_world(int fb_w, int fb_h, int view = 0);
 // #17 (AI-assisted, Switch only): early-Z shader for sprites without depth write (default on).
 void set_early_z(bool on);
 

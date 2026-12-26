@@ -1,7 +1,9 @@
 #pragma once
-// Jak X bucket tables for the deko3d renderer, viewport 0 and the common buckets (AI-assisted).
+// Jak X bucket tables for the deko3d renderer, both viewports and the common buckets
+// (AI-assisted).
 // The reference is OpenGLRenderer::init_bucket_renderers_jakx(); test/test_dk_jakx_buckets.cpp
-// checks every table here against it. Viewport 1 (split screen) is not drawn yet.
+// checks every table here against it. Viewport 1 only has data in split screen (see
+// dk_jakx_split.h).
 // Plain C++ (no deko3d, no GL), so the host tests can include it.
 #include <array>
 #include <cstdint>
@@ -24,33 +26,51 @@ constexpr int pris(B l0, B l1, B l6, B l7, int i) {
   return i < kLevels ? lvl(l0, l1, i) : lvl(l6, l7, i - kLevels);
 }
 
+inline constexpr int kViewports = 2;  // GL SharedRenderState::MAX_VIEWPORTS
+
+// The bucket of viewport vp (GL VP_BUCKET).
+#define JX_VPB(name) (vp == 0 ? B::name##_VP0 : B::name##_VP1)
+
 // ---- native passes ---------------------------------------------------------------------
+// Every native table holds viewport 0 first, then viewport 1.
 struct TfragPass {
   int bucket;
   bool alpha;  // false: NORMAL trees, true: TRANS trees
 };
-constexpr std::array<TfragPass, 2 * kLevels> make_tfrag_passes() {
-  std::array<TfragPass, 2 * kLevels> t{};
-  for (int i = 0; i < kLevels; i++) {
-    t[i] = {lvl(B::TFRAG_L0_TFRAG_VP0, B::TFRAG_L1_TFRAG_VP0, i), false};
-    t[kLevels + i] = {lvl(B::TFRAG_L0_ALPHA_VP0, B::TFRAG_L1_ALPHA_VP0, i), true};
+inline constexpr int kTfragPassesPerView = 2 * kLevels;
+constexpr std::array<TfragPass, kViewports * kTfragPassesPerView> make_tfrag_passes() {
+  std::array<TfragPass, kViewports * kTfragPassesPerView> t{};
+  for (int vp = 0; vp < kViewports; vp++) {
+    for (int i = 0; i < kLevels; i++) {
+      const int at = vp * kTfragPassesPerView + i;
+      t[at] = {lvl(JX_VPB(TFRAG_L0_TFRAG), JX_VPB(TFRAG_L1_TFRAG), i), false};
+      t[at + kLevels] = {lvl(JX_VPB(TFRAG_L0_ALPHA), JX_VPB(TFRAG_L1_ALPHA), i), true};
+    }
   }
   return t;
 }
 inline constexpr auto kTfragPasses = make_tfrag_passes();
 
-constexpr std::array<int, kLevels> per_level(B l0, B l1) {
-  std::array<int, kLevels> t{};
-  for (int i = 0; i < kLevels; i++) {
-    t[i] = lvl(l0, l1, i);
+enum class PerLevel { Tie, Etie, Shrub };
+constexpr std::array<int, kViewports * kLevels> per_level(PerLevel which) {
+  std::array<int, kViewports * kLevels> t{};
+  for (int vp = 0; vp < kViewports; vp++) {
+    for (int i = 0; i < kLevels; i++) {
+      t[vp * kLevels + i] =
+          which == PerLevel::Tie    ? lvl(JX_VPB(TIE_L0_TFRAG), JX_VPB(TIE_L1_TFRAG), i)
+          : which == PerLevel::Etie ? lvl(JX_VPB(ETIE_L0_TFRAG), JX_VPB(ETIE_L1_TFRAG), i)
+                                    : lvl(JX_VPB(SHRUB_L0_SHRUB), JX_VPB(SHRUB_L1_SHRUB), i);
+    }
   }
   return t;
 }
 // TieDk captures from TIE_L{n}_TFRAG and records NORMAL there, the envmap range at ETIE.
-inline constexpr auto kTieBuckets = per_level(B::TIE_L0_TFRAG_VP0, B::TIE_L1_TFRAG_VP0);
-inline constexpr auto kEtieBuckets = per_level(B::ETIE_L0_TFRAG_VP0, B::ETIE_L1_TFRAG_VP0);
-inline constexpr auto kShrubBuckets = per_level(B::SHRUB_L0_SHRUB_VP0, B::SHRUB_L1_SHRUB_VP0);
-inline constexpr int kSpriteBucket = (int)B::PARTICLES_VP0;
+inline constexpr auto kTieBuckets = per_level(PerLevel::Tie);
+inline constexpr auto kEtieBuckets = per_level(PerLevel::Etie);
+inline constexpr auto kShrubBuckets = per_level(PerLevel::Shrub);
+inline constexpr std::array<int, kViewports> kSpriteBuckets = {(int)B::PARTICLES_VP0,
+                                                               (int)B::PARTICLES_VP1};
+inline constexpr int kSpriteBucket = kSpriteBuckets[0];
 inline constexpr int kVisBucket = (int)B::BUCKET2;
 
 // Every TextureUploadHandler bucket, ascending: SpriteDk replays their uploads in this order.
@@ -88,22 +108,29 @@ inline constexpr auto kTexBuckets = make_tex_buckets();
 
 // Where the native passes record between the dkgl buckets (dk_renderer.cpp), ascending.
 // module: 0 = dktf, 1 = dkshrub, 2 = dktie. range = that module's record_pass argument
-// (tfrag: index into kTfragPasses; shrub: level; tie: 2 * level + 0 normal / 1 envmap).
+// (tfrag: index into kTfragPasses; shrub: index into kShrubBuckets; tie: 2 * index into
+// kTieBuckets + 0 normal / 1 envmap). view = the viewport the pass draws into.
 struct NativeSplit {
   int bucket;
   uint8_t module;
   uint8_t range;
+  uint8_t view;
 };
-inline constexpr int kNumNativeSplits = 5 * kLevels;
+inline constexpr int kNumNativeSplits = kViewports * 5 * kLevels;
 constexpr std::array<NativeSplit, kNumNativeSplits> make_native_splits() {
   std::array<NativeSplit, kNumNativeSplits> t{};
   int n = 0;
-  for (int i = 0; i < kLevels; i++) {
-    t[n++] = {kTfragPasses[i].bucket, 0, (uint8_t)i};
-    t[n++] = {kTfragPasses[kLevels + i].bucket, 0, (uint8_t)(kLevels + i)};
-    t[n++] = {kTieBuckets[i], 2, (uint8_t)(2 * i)};
-    t[n++] = {kEtieBuckets[i], 2, (uint8_t)(2 * i + 1)};
-    t[n++] = {kShrubBuckets[i], 1, (uint8_t)i};
+  for (int vp = 0; vp < kViewports; vp++) {
+    for (int i = 0; i < kLevels; i++) {
+      const int tf = vp * kTfragPassesPerView + i;
+      const int at = vp * kLevels + i;
+      const uint8_t v = (uint8_t)vp;
+      t[n++] = {kTfragPasses[tf].bucket, 0, (uint8_t)tf, v};
+      t[n++] = {kTfragPasses[tf + kLevels].bucket, 0, (uint8_t)(tf + kLevels), v};
+      t[n++] = {kTieBuckets[at], 2, (uint8_t)(2 * at), v};
+      t[n++] = {kEtieBuckets[at], 2, (uint8_t)(2 * at + 1), v};
+      t[n++] = {kShrubBuckets[at], 1, (uint8_t)at, v};
+    }
   }
   for (int i = 1; i < n; i++) {
     const NativeSplit v = t[i];
@@ -136,7 +163,7 @@ enum class Kind : uint8_t {
   Shadow,
   Warp,
   TexEyes,       // eye DMA of a texture bucket (uploads are replayed by SpriteDk)
-  TexCar,        // pris levels 6..17: eyes; car textures are not composited yet
+  TexCar,        // pris levels 6..17: eyes and car paint
   TexDirect,     // texture bucket with direct data (add_direct)
   MotionBlur,    // GL applies the motion blur after this bucket
   Direct,
@@ -146,72 +173,82 @@ struct DkglBucket {
   int id = 0;
   Kind kind = Kind::Vis;
   int level = 0;
+  int view = -1;  // GL m_bucket_viewports: the viewport selected before the bucket, -1 = none
 };
 
-inline constexpr int kNumDkgl = 5                // vis, blit, sky, ocean x2
-                                + kLevels * 21   // per background level
-                                + kPrisLevels * 3  // merc/gmerc/gmerc2 pris
-                                + 4 * 3          // lcom merc rows
+inline constexpr int kNumDkglPerView = 1                  // ocean near
+                                       + kLevels * 21     // per background level
+                                       + kPrisLevels * 3  // merc/gmerc/gmerc2 pris
+                                       + 4 * 3            // lcom merc rows
+                                       + 3 + 3 + 1;       // shadows, generic sprites, warp
+inline constexpr int kNumDkgl = 4    // vis, blit, sky, ocean mid/far
+                                + kViewports * kNumDkglPerView
                                 + kNumTexBuckets
-                                + 3 + 3 + 1      // shadows, generic sprites, warp
-                                + 9;             // motion blur and the HUD / debug tail
+                                + 9;  // motion blur and the HUD / debug tail
 constexpr std::array<DkglBucket, kNumDkgl> make_dkgl_buckets(int* used) {
   std::array<DkglBucket, kNumDkgl> t{};
   int n = 0;
-  auto put = [&t, &n](int id, Kind kind, int level) { t[n++] = DkglBucket{id, kind, level}; };
+  int view = -1;
+  auto put = [&t, &n, &view](int id, Kind kind, int level) {
+    t[n++] = DkglBucket{id, kind, level, view};
+  };
   auto one = [&put](B b, Kind kind) { put((int)b, kind, 0); };
 
   one(B::BUCKET2, Kind::Vis);
   one(B::BLIT, Kind::Blit);
   one(B::SKY, Kind::Sky);
   one(B::OCEAN_MID_FAR, Kind::OceanMidFar);
-  one(B::OCEAN_NEAR_VP0, Kind::OceanNear);
+  for (int vp = 0; vp < kViewports; vp++) {
+    view = vp;
+    one(JX_VPB(OCEAN_NEAR), Kind::OceanNear);
 
-#define JX_MGG(group, i)                                                                  \
-  put(lvl(B::MERC_L0_##group##_VP0, B::MERC_L1_##group##_VP0, i), Kind::Merc, i);         \
-  put(lvl(B::GMERC_L0_##group##_VP0, B::GMERC_L1_##group##_VP0, i), Kind::Generic, i);    \
-  put(lvl(B::GMERC2_L0_##group##_VP0, B::GMERC2_L1_##group##_VP0, i), Kind::GenericPrim, i)
-  for (int i = 0; i < kLevels; i++) {
-    put(lvl(B::TIE_L0_TFRAG_VP0, B::TIE_L1_TFRAG_VP0, i), Kind::TieMaster, i);
-    JX_MGG(TFRAG, i);
-    JX_MGG(SHRUB, i);
-    put(lvl(B::TIE_L0_ALPHA_VP0, B::TIE_L1_ALPHA_VP0, i), Kind::TieTrans, i);
-    put(lvl(B::ETIE_L0_ALPHA_VP0, B::ETIE_L1_ALPHA_VP0, i), Kind::TieTransEnvmap, i);
-    JX_MGG(ALPHA, i);
-    JX_MGG(PRIS2, i);
-    JX_MGG(WATER, i);
-    put(lvl(B::TFRAG_L0_WATER_VP0, B::TFRAG_L1_WATER_VP0, i), Kind::TfragWater, i);
-    put(lvl(B::TIE_L0_WATER_VP0, B::TIE_L1_WATER_VP0, i), Kind::TieWater, i);
-    put(lvl(B::ETIE_L0_WATER_VP0, B::ETIE_L1_WATER_VP0, i), Kind::TieWaterEnvmap, i);
-  }
+#define JX_MGG(group, i)                                                                \
+  put(lvl(JX_VPB(MERC_L0_##group), JX_VPB(MERC_L1_##group), i), Kind::Merc, i);         \
+  put(lvl(JX_VPB(GMERC_L0_##group), JX_VPB(GMERC_L1_##group), i), Kind::Generic, i);    \
+  put(lvl(JX_VPB(GMERC2_L0_##group), JX_VPB(GMERC2_L1_##group), i), Kind::GenericPrim, i)
+    for (int i = 0; i < kLevels; i++) {
+      put(lvl(JX_VPB(TIE_L0_TFRAG), JX_VPB(TIE_L1_TFRAG), i), Kind::TieMaster, i);
+      JX_MGG(TFRAG, i);
+      JX_MGG(SHRUB, i);
+      put(lvl(JX_VPB(TIE_L0_ALPHA), JX_VPB(TIE_L1_ALPHA), i), Kind::TieTrans, i);
+      put(lvl(JX_VPB(ETIE_L0_ALPHA), JX_VPB(ETIE_L1_ALPHA), i), Kind::TieTransEnvmap, i);
+      JX_MGG(ALPHA, i);
+      JX_MGG(PRIS2, i);
+      JX_MGG(WATER, i);
+      put(lvl(JX_VPB(TFRAG_L0_WATER), JX_VPB(TFRAG_L1_WATER), i), Kind::TfragWater, i);
+      put(lvl(JX_VPB(TIE_L0_WATER), JX_VPB(TIE_L1_WATER), i), Kind::TieWater, i);
+      put(lvl(JX_VPB(ETIE_L0_WATER), JX_VPB(ETIE_L1_WATER), i), Kind::TieWaterEnvmap, i);
+    }
 #undef JX_MGG
-  for (int i = 0; i < kPrisLevels; i++) {
-    put(pris(B::MERC_L0_PRIS_VP0, B::MERC_L1_PRIS_VP0, B::MERC_L6_PRIS_VP0, B::MERC_L7_PRIS_VP0,
-             i),
-        Kind::Merc, i);
-    put(pris(B::GMERC_L0_PRIS_VP0, B::GMERC_L1_PRIS_VP0, B::GMERC_L6_PRIS_VP0,
-             B::GMERC_L7_PRIS_VP0, i),
-        Kind::Generic, i);
-    put(pris(B::GMERC2_L0_PRIS_VP0, B::GMERC2_L1_PRIS_VP0, B::GMERC2_L6_PRIS_VP0,
-             B::GMERC2_L7_PRIS_VP0, i),
-        Kind::GenericPrim, i);
-  }
-#define JX_LCOM(group)                                 \
-  one(B::MERC_LCOM_##group##_VP0, Kind::Merc);         \
-  one(B::GMERC_LCOM_##group##_VP0, Kind::Generic);     \
-  one(B::GMERC2_LCOM_##group##_VP0, Kind::GenericPrim)
-  JX_LCOM(TFRAG);
-  JX_LCOM(SHRUB);
-  JX_LCOM(PRIS);
-  JX_LCOM(WATER);
+    for (int i = 0; i < kPrisLevels; i++) {
+      put(pris(JX_VPB(MERC_L0_PRIS), JX_VPB(MERC_L1_PRIS), JX_VPB(MERC_L6_PRIS),
+               JX_VPB(MERC_L7_PRIS), i),
+          Kind::Merc, i);
+      put(pris(JX_VPB(GMERC_L0_PRIS), JX_VPB(GMERC_L1_PRIS), JX_VPB(GMERC_L6_PRIS),
+               JX_VPB(GMERC_L7_PRIS), i),
+          Kind::Generic, i);
+      put(pris(JX_VPB(GMERC2_L0_PRIS), JX_VPB(GMERC2_L1_PRIS), JX_VPB(GMERC2_L6_PRIS),
+               JX_VPB(GMERC2_L7_PRIS), i),
+          Kind::GenericPrim, i);
+    }
+#define JX_LCOM(group)                               \
+  one(JX_VPB(MERC_LCOM_##group), Kind::Merc);        \
+  one(JX_VPB(GMERC_LCOM_##group), Kind::Generic);    \
+  one(JX_VPB(GMERC2_LCOM_##group), Kind::GenericPrim)
+    JX_LCOM(TFRAG);
+    JX_LCOM(SHRUB);
+    JX_LCOM(PRIS);
+    JX_LCOM(WATER);
 #undef JX_LCOM
-  one(B::SHADOW_VP0, Kind::Shadow);
-  one(B::SHADOW2_VP0, Kind::Shadow);
-  one(B::SHADOW3_VP0, Kind::Shadow);
-  one(B::GENERIC_SPRITE_1_VP0, Kind::GenericPrim);
-  one(B::GENERIC_SPRITE_2_VP0, Kind::GenericPrim);
-  one(B::GENERIC_SPRITE_3_VP0, Kind::GenericPrim);
-  one(B::GENERIC_WARP_VP0, Kind::Warp);
+    one(JX_VPB(SHADOW), Kind::Shadow);
+    one(JX_VPB(SHADOW2), Kind::Shadow);
+    one(JX_VPB(SHADOW3), Kind::Shadow);
+    one(JX_VPB(GENERIC_SPRITE_1), Kind::GenericPrim);
+    one(JX_VPB(GENERIC_SPRITE_2), Kind::GenericPrim);
+    one(JX_VPB(GENERIC_SPRITE_3), Kind::GenericPrim);
+    one(JX_VPB(GENERIC_WARP), Kind::Warp);
+  }
+  view = -1;
   one(B::BUCKET784, Kind::MotionBlur);
   one(B::HUD_DRAW_HUD_ALPHA, Kind::Direct);
   one(B::BUCKET788, Kind::GenericPrim);
@@ -270,5 +307,7 @@ inline void apply_viewport_offset(Mat& pc_camera, float hvdf_x, float hvdf_y) {
     pc_camera[row][1] += y_offset * pc_camera[row][3];
   }
 }
+
+#undef JX_VPB
 
 }  // namespace dkjakx

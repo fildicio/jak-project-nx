@@ -35,6 +35,7 @@ u32 g_active_texture_unit = 0;
 u32 g_bound_textures[kMaxTexUnits] = {};
 // T104b counters + per-frame bookkeeping
 u64 g_unknown_cap_count = 0;          // enable/disable/is_enabled on an unsupported cap
+bool g_scissor_used = false;          // Jak X split screen: from then on draws set the scissor
 u64 g_cpu_pointer_attrib_count = 0;   // VertexAttribPointer with no ARRAY_BUFFER bound
 u64 g_odd_restart_index_count = 0;    // primitive_restart_index != 0xFFFFFFFF
 u64 g_bad_buffer_target_count = 0;    // buffer_data on a target that is not ARRAY/ELEMENT
@@ -75,6 +76,7 @@ void frame_begin() {
   g_pending_clear_mask = 0;  // T104b: a recorded clear that was never flushed dies with the frame
   // objects + shadow persist (GL semantics)
   g_in_frame = true;
+  sweep_shadow_textures();  // Jak X car paint: no-op without foreign hooks
 }
 void frame_end() {
   g_in_frame = false;
@@ -136,6 +138,9 @@ void bind_buffer_range(u32 target, u32 index, u32 name, u64 offset, u64 size) {
   g_bound_uniform_buffer = name;
   g_ubo_bindings[index] = UboBinding{name, offset, size > 0xFFFF'FFFFull ? 0u : (u32)size};
 }
+u32 bound_vertex_array() {
+  return g_bound_vao;
+}
 u32 bound_array_buffer() {
   return g_bound_array_buffer;
 }
@@ -171,9 +176,9 @@ u64 lost_clear_count() {
 }
 
 // ---- state entry points: shadow updates (host-testable) ----------------------
-// T104b: BLEND / DEPTH_TEST / PRIMITIVE_RESTART are real shadow caps; SCISSOR_TEST and
-// anything else bumps unknown_cap_count (the ocean surface never uses them; the T106
-// draw path logs the first one it sees while emitting).
+// T104b: BLEND / DEPTH_TEST / PRIMITIVE_RESTART / STENCIL_TEST / SCISSOR_TEST are real shadow
+// caps; anything else bumps unknown_cap_count (the T106 draw path logs the first one it sees
+// while emitting).
 namespace {
 bool cap_lookup(u32 cap, bool* out) {
   if (cap == gl::BLEND) {
@@ -184,6 +189,8 @@ bool cap_lookup(u32 cap, bool* out) {
     *out = g_shadow.primitive_restart;
   } else if (cap == gl::STENCIL_TEST) {  // T113
     *out = g_shadow.stencil_test;
+  } else if (cap == gl::SCISSOR_TEST) {
+    *out = g_shadow.scissor_test;
   } else {
     return false;
   }
@@ -201,6 +208,9 @@ bool set_cap(u32 cap, bool value) {
     g_shadow.depth_test = value;
   } else if (cap == gl::STENCIL_TEST) {
     g_shadow.stencil_test = value;
+  } else if (cap == gl::SCISSOR_TEST) {
+    g_shadow.scissor_test = value;
+    g_scissor_used = g_scissor_used || value;
   } else {
     g_shadow.primitive_restart = value;
   }
@@ -262,6 +272,31 @@ void depth_mask(bool flag) {
 }
 void depth_func(u32 func) {
   g_shadow.depth_func = func;
+}
+void scissor(int x, int y, int w, int h) {
+  g_shadow.sc_x = x;
+  g_shadow.sc_y = y;
+  g_shadow.sc_w = w;
+  g_shadow.sc_h = h;
+}
+bool scissor_used() {
+  return g_scissor_used;
+}
+DkScissor scissor_rect() {
+  if (!g_shadow.scissor_test) {
+    return DkScissor{0, 0, kScissorUnclipped, kScissorUnclipped};
+  }
+  // GL allows a box that starts left of / below the target; deko3d takes unsigned values
+  const int x = g_shadow.sc_x > 0 ? g_shadow.sc_x : 0;
+  const int y = g_shadow.sc_y > 0 ? g_shadow.sc_y : 0;
+  const int w = g_shadow.sc_x + g_shadow.sc_w - x;
+  const int h = g_shadow.sc_y + g_shadow.sc_h - y;
+  return DkScissor{(u32)x, (u32)y, (u32)(w > 0 ? w : 0), (u32)(h > 0 ? h : 0)};
+}
+void reset_scissor_for_tests() {
+  g_scissor_used = false;
+  g_shadow.scissor_test = false;
+  scissor(0, 0, 0, 0);
 }
 void viewport(int x, int y, int w, int h) {
   g_shadow.vp_x = x;
@@ -328,6 +363,11 @@ void get_integerv(u32 pname, int* out) {
     out[1] = g_shadow.vp_y;
     out[2] = g_shadow.vp_w;
     out[3] = g_shadow.vp_h;
+  } else if (pname == gl::SCISSOR_BOX) {
+    out[0] = g_shadow.sc_x;
+    out[1] = g_shadow.sc_y;
+    out[2] = g_shadow.sc_w;
+    out[3] = g_shadow.sc_h;
   } else if (pname == gl::FRAMEBUFFER_BINDING) {
     out[0] = (int)bound_framebuffer();
   } else if (pname == gl::UNIFORM_BUFFER_OFFSET_ALIGNMENT) {

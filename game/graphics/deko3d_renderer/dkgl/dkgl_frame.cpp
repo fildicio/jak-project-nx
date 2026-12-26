@@ -519,19 +519,20 @@ constexpr int kJak3TableMax = kJak3Count + kJak3EyeTexCount + kJak3TieExtra + kJ
 // FIX 138: +1 for kCopyBackList (a dkgl side list, not a GOAL bucket -- census counts
 // the blackout/texanim/glow/distort side lists the same way).
 static_assert(kJak3TableMax == 322, "jak3-bucket-census.md section 3");
-constexpr int kMaxBuckets = kJak1Count > kJak2TableMax
-                               ? (kJak1Count > kJak3TableMax ? kJak1Count : kJak3TableMax)
-                               : (kJak2TableMax > kJak3TableMax ? kJak2TableMax : kJak3TableMax);
-int s_jak2_ids[kJak2TableMax];
-int s_jak3_ids[kJak3TableMax];
-// Jak X (AI-assisted): dk_jakx_buckets.h (checked against the GL renderer by
-// test/test_dk_jakx_buckets.cpp) plus the five side lists.
+// Jak X: dk_jakx_buckets.h plus the five side lists (the largest table: both viewports).
 constexpr int kJakXSideLists[] = {kBlackoutList, kTexAnimList, kGlowList, kDistortList,
                                   kCopyBackList};
 constexpr int kJakXTableMax =
     dkjakx::kNumDkgl + (int)(sizeof(kJakXSideLists) / sizeof(kJakXSideLists[0]));
-static_assert(kJakXTableMax <= kMaxBuckets, "grow kMaxBuckets for jak x");
+constexpr int kMaxBuckets =
+    std::max({kJak1Count, kJak2TableMax, kJak3TableMax, kJakXTableMax});
+int s_jak2_ids[kJak2TableMax];
+int s_jak3_ids[kJak3TableMax];
+// Jak X (AI-assisted): dk_jakx_buckets.h (checked against the GL renderer by
+// test/test_dk_jakx_buckets.cpp) plus the five side lists.
 int s_jakx_ids[kJakXTableMax];
+// Jak X: GL m_bucket_viewports for the buckets in the table (by GOAL bucket id).
+int8_t s_jakx_view[(int)jakx::BucketId::MAX_BUCKETS];
 // The active table (selected in init; defaults to jak1 so the file is safe pre-init).
 const int* s_bucket_ids = kJak1Buckets;
 int s_bucket_count = kJak1Count;
@@ -868,6 +869,10 @@ void close_segment() {
   if (!s_seg_open || s_cur_bucket < 0) {
     return;
   }
+  if (scissor_used()) {  // never leave a split-screen box on for whoever draws next
+    const DkScissor sc = {0, 0, kScissorUnclipped, kScissorUnclipped};
+    dkCmdBufSetScissors(s_cb, 0, &sc, 1);
+  }
   Segment seg;
   seg.list = dkCmdBufFinishList(s_cb);
   seg.frame_target = s_seg_frame;
@@ -902,6 +907,11 @@ class SwitchEmitter final : public Emitter {
   void set_viewport(const DkViewport& vp) override {
     if (s_recording) {
       dkCmdBufSetViewports(s_cb, 0, &vp, 1);
+    }
+  }
+  void set_scissor(const DkScissor& sc) override {
+    if (s_recording) {
+      dkCmdBufSetScissors(s_cb, 0, &sc, 1);
     }
   }
   void set_vtx_format(const DkVtxAttribState* attribs, u32 n_attribs, const DkVtxBufferState* bufs,
@@ -1213,7 +1223,9 @@ std::unique_ptr<ProgressRenderer> s_hud_progress_b;  // J2: jak3 "hud-draw-pris2
 std::unique_ptr<Warp> s_warp;  // T128: jak2 gmerc-warp 317
 std::unique_ptr<BlitDisplays> s_blit;  // §7.0 C: jak2 bucket 3 (menu backdrop = last frame)
 // §7.0 D: jak2 tfrag-w-l{0..5}-water; J2: jak3 tfrag-l{0..9}-water (TFRAG_Ln_WATER).
-std::unique_ptr<TFragment> s_water_tfrags[10];
+// Jak X: 6 levels per viewport (like GL, each viewport has its own renderers).
+constexpr int kLevelSlots = std::max(10, dkjakx::kViewports * dkjakx::kLevels);
+std::unique_ptr<TFragment> s_water_tfrags[kLevelSlots];
 
 // §7.0 E (AI-assisted): jak2 tie categories. The master Tie3 runs on the TIE_L{n}_TFRAG
 // bucket (setup only -- the native TieDk draws NORMAL + wind there), and the four
@@ -1230,10 +1242,10 @@ class Tie3SetupOnly final : public Tie3 {
 };
 // §7.0 E: jak2 masters tie-l{0..5}; J2: jak3 tie-l{0..9}. Only one game is active per
 // process, so jak2 leaves slots 6-9 null and jak3 uses them all.
-std::unique_ptr<Tie3> s_tie_masters[10];
+std::unique_ptr<Tie3> s_tie_masters[kLevelSlots];
 // §7.0 E: jak2 4 cats x 6 levels; J2: jak3 5 cats (NORMAL_ENVMAP gets its own
 // ETIE_Ln_TFRAG bucket) x 10 levels.
-std::unique_ptr<Tie3AnotherCategory> s_tie_cats[5][10];
+std::unique_ptr<Tie3AnotherCategory> s_tie_cats[5][kLevelSlots];
 
 
 // #19 (AI-assisted): jak1 eye.gc puts each level's NPC eyes in that level's pris-tex bucket
@@ -1920,6 +1932,13 @@ void run_bucket(BucketRenderer* r, const void* data, u32 buckets_base, int bucke
     }
     pending_target_consumed();
   }
+  // Jak X split screen: GL dispatch_buckets_jakx selects the bucket's viewport (camera,
+  // occlusion, viewport and scissor). Back to the whole screen right after the bucket.
+  const bool split = s_bucket_ids == s_jakx_ids && bucket < (int)jakx::BucketId::MAX_BUCKETS &&
+                     s_srs->num_viewports > 1;
+  if (split) {
+    s_srs->select_viewport(s_jakx_view[bucket]);
+  }
   const u32 slot = buckets_base + 16 * (u32)bucket;
   s_srs->next_bucket = slot + 16;
   DmaFollower dma(data, slot);
@@ -1935,6 +1954,9 @@ void run_bucket(BucketRenderer* r, const void* data, u32 buckets_base, int bucke
     ProfilerNode node(r->name_and_id());
     ScopedProfilerNode prof(&node);
     r->render(dma, s_srs.get(), prof);
+  }
+  if (split) {
+    s_srs->select_viewport(-1);  // nothing outside this bucket inherits the player's box
   }
   // §7.2 half-res sky: back to the frame target + queue the composite blit (replayed after
   // this bucket's draw list, before the next segment). A zero-draw bucket is a GL no-op.
@@ -2907,14 +2929,25 @@ void pool_draw_stamp(u64 gpu_id) {
 }
 }  // namespace
 
-// Jak X (AI-assisted): OpenGLRenderer::init_bucket_renderers_jakx, viewport 0 and the common
-// buckets, for everything the native passes don't draw. Split screen (VP1) is not wired.
+// Jak X car paint: the pool textures CarTextureRenderer renders into (dkgl_texture.cpp)
+bool car_tex_size(u32 id, u32* w, u32* h) {
+  u32 mips = 0, fmt = 0;
+  return dktexgpu::slot_of(id) != UINT32_MAX && dktexgpu::describe(id, w, h, &mips, &fmt);
+}
+void car_tex_release(u32 id) {
+  dktexgpu::release(id);
+}
+
+// Jak X (AI-assisted): OpenGLRenderer::init_bucket_renderers_jakx, both viewports and the
+// common buckets, for everything the native passes don't draw.
 bool init_jakx(TexturePool* pool, Loader* loader, int loaded) {
   using dkjakx::Kind;
   {
     int n = 0;
+    memset(s_jakx_view, -1, sizeof(s_jakx_view));
     for (const auto& b : dkjakx::kDkglBuckets) {
       s_jakx_ids[n++] = b.id;
+      s_jakx_view[b.id] = (int8_t)b.view;
     }
     for (int id : kJakXSideLists) {
       s_jakx_ids[n++] = id;
@@ -2955,16 +2988,25 @@ bool init_jakx(TexturePool* pool, Loader* loader, int loaded) {
     return s_jakx_renderers.back().get();
   };
   const bool no_tie = flag("gk_dkgl_notie.txt");
+  const bool car_paint = !flag("gk_dkgl_nocarpaint.txt");  // A/B: loader textures unpainted
+  if (car_paint) {
+    static const ForeignTexHooks kCarTexHooks{car_tex_size, car_tex_release};
+    set_foreign_tex_hooks(&kCarTexHooks);
+  }
   // tie masters first: the categories of a level need theirs
-  Tie3* masters[dkjakx::kLevels] = {};
+  // per level and viewport: the second viewport's categories use its own master's culling
+  auto slot_of = [](const dkjakx::DkglBucket& b) {
+    return b.level + (b.view == 1 ? dkjakx::kLevels : 0);
+  };
+  Tie3* masters[kLevelSlots] = {};
   for (const auto& b : dkjakx::kDkglBuckets) {
     if (b.kind == Kind::TieMaster && !no_tie) {
       auto m = std::make_unique<Tie3SetupOnly>(dkjakx::kBucketNames[b.id], b.id, b.level,
                                                anim_slots);
       m->init_shaders(s_srs->shaders);
-      masters[b.level] = m.get();
-      s_tie_masters[b.level] = std::move(m);
-      s_renderers[list_index(b.id)] = masters[b.level];
+      masters[slot_of(b)] = m.get();
+      s_tie_masters[slot_of(b)] = std::move(m);
+      s_renderers[list_index(b.id)] = masters[slot_of(b)];
     }
   }
   VisDataHandler* vis = nullptr;
@@ -3005,25 +3047,28 @@ bool init_jakx(TexturePool* pool, Loader* loader, int loaded) {
       case Kind::TieTransEnvmap:
       case Kind::TieWater:
       case Kind::TieWaterEnvmap: {
-        if (!masters[b.level]) {
+        const int at = slot_of(b);
+        if (!masters[at]) {
           break;
         }
         const int c = (int)b.kind - (int)Kind::TieTrans;
         const tfrag3::TieCategory cats[4] = {
             tfrag3::TieCategory::TRANS, tfrag3::TieCategory::TRANS_ENVMAP,
             tfrag3::TieCategory::WATER, tfrag3::TieCategory::WATER_ENVMAP};
-        s_tie_cats[c][b.level] =
-            std::make_unique<Tie3AnotherCategory>(name, b.id, masters[b.level], cats[c]);
-        s_renderers[i] = s_tie_cats[c][b.level].get();
+        s_tie_cats[c][at] =
+            std::make_unique<Tie3AnotherCategory>(name, b.id, masters[at], cats[c]);
+        s_renderers[i] = s_tie_cats[c][at].get();
         break;
       }
-      case Kind::TfragWater:
-        s_water_tfrags[b.level] = std::make_unique<TFragment>(
+      case Kind::TfragWater: {
+        const int at = slot_of(b);
+        s_water_tfrags[at] = std::make_unique<TFragment>(
             name, b.id, std::vector{tfrag3::TFragmentTreeKind::WATER}, false, b.level,
             anim_slots);
-        s_water_tfrags[b.level]->init_shaders(s_srs->shaders);
-        s_renderers[i] = s_water_tfrags[b.level].get();
+        s_water_tfrags[at]->init_shaders(s_srs->shaders);
+        s_renderers[i] = s_water_tfrags[at].get();
         break;
+      }
       case Kind::Merc:
         s_merc_buckets[i] = std::make_unique<Merc2BucketRenderer>(name, b.id, s_merc2);
         s_renderers[i] = s_merc_buckets[i].get();
@@ -3046,10 +3091,11 @@ bool init_jakx(TexturePool* pool, Loader* loader, int loaded) {
       case Kind::TexCar:
       case Kind::TexDirect: {
         // GL's TextureUploadHandler. The native walk (SpriteDk) already replayed the uploads
-        // and ran the texture animator; this draws the eyes and the direct data. Car
-        // textures need render-to-loader-texture support dkgl does not have yet.
-        auto r = std::make_unique<TextureUploadHandler>(name, b.id, nullptr,
-                                                        b.kind == Kind::TexDirect);
+        // and ran the texture animator; this draws the eyes, the direct data and the car
+        // paint (into dkgl shadow textures, see set_foreign_tex_hooks).
+        auto r = std::make_unique<TextureUploadHandler>(
+            name, b.id, nullptr, b.kind == Kind::TexDirect,
+            car_paint && b.kind == Kind::TexCar);
         r->set_fake_uploads(true);
         s_renderers[i] = add(std::move(r));
         s_eye_list[i] = b.kind != Kind::TexDirect;
@@ -3064,18 +3110,18 @@ bool init_jakx(TexturePool* pool, Loader* loader, int loaded) {
     }
   }
   // GL switches the camera and draw region per viewport through this; a no-op with one.
+  // run_bucket calls it for the VP0/VP1 buckets, sky and far ocean call it themselves.
   s_srs->select_viewport = [vis](int viewport) { vis->select_viewport(s_srs.get(), viewport); };
   s_blackout = std::make_unique<FullScreenDraw>();
   switch_run_logf(
-      "[dkgl] jakx init ok: programs=%d buckets=%d mem=%u KB persistent used=%u B; car textures"
-      " are not composited, split screen (vp1) is not drawn",
-      loaded, s_bucket_count, kMemBytes / 1024, s_persist.used);
+      "[dkgl] jakx init ok: programs=%d buckets=%d mem=%u KB persistent used=%u B; car paint %s",
+      loaded, s_bucket_count, kMemBytes / 1024, s_persist.used, car_paint ? "on" : "off");
   return true;
 }
 
-// Jak X (AI-assisted): one log line per bucket that has data and is drawn by nobody on purpose
-// or by accident (viewport 1, or a table bucket left without a renderer). Buckets the GL
-// renderer skips too are not listed (test/test_dk_jakx_buckets.cpp keeps that set closed).
+// Jak X (AI-assisted): one log line per bucket that has data and is drawn by nobody (a table
+// bucket left without a renderer). Buckets the GL renderer skips too are not listed
+// (test/test_dk_jakx_buckets.cpp keeps that set closed).
 void jakx_log_undrawn(const void* chain_data, u32 buckets_base) {
   static bool s_done[(int)jakx::BucketId::MAX_BUCKETS] = {};
   for (int id = 0; id < (int)jakx::BucketId::MAX_BUCKETS; id++) {
@@ -3083,17 +3129,15 @@ void jakx_log_undrawn(const void* chain_data, u32 buckets_base) {
       continue;
     }
     const char* name = dkjakx::kBucketNames[id];
-    const size_t len = strlen(name);
-    const bool vp1 = len > 4 && strcmp(name + len - 4, "_VP1") == 0;
-    const int i = vp1 ? -1 : list_index(id);
-    if (!vp1 && (i < 0 || s_renderers[i])) {
+    const int i = list_index(id);
+    if (i < 0 || s_renderers[i]) {
       continue;
     }
     const u32 slot = buckets_base + 16 * (u32)id;
     if (!bucket_chain_inert(chain_data, slot, slot + 16)) {
       s_done[id] = true;
-      switch_run_logf("[dkgl] jakx: bucket %d %s has data and is not drawn (%s)", id, name,
-                      vp1 ? "split screen" : "no renderer");
+      switch_run_logf("[dkgl] jakx: bucket %d %s has data and is not drawn (no renderer)", id,
+                      name);
     }
   }
 }

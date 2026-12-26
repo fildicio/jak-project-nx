@@ -76,6 +76,9 @@ struct Emitter {
     (void)write_mask, (void)ref, (void)func_mask;
   }
   virtual void set_color_mask(u32 mask) { (void)mask; }
+  // Jak X split screen (AI-assisted): glScissor / GL_SCISSOR_TEST. Never called in a process
+  // that never enables the scissor test.
+  virtual void set_scissor(const DkScissor& sc) { (void)sc; }
   // T112 (AI-assisted): glBlitFramebuffer from the frame target into a dkgl texture.
   virtual void blit_frame_to_tex(u32 dk_tex_id, const DkImageRect& src, const DkImageRect& dst,
                                  bool linear) {
@@ -196,9 +199,11 @@ struct ShadowState {
   u32 stencil_ref = 0, stencil_func_mask = 0xFF, stencil_write_mask = 0xFF;
   u32 stencil_sfail = 0x1E00, stencil_dpfail = 0x1E00, stencil_dppass = 0x1E00;  // GL_KEEP
   u32 color_mask = 0xF;  // bit0 R, bit1 G, bit2 B, bit3 A (== DkColorMask_*)
-  // scissor is NOT supported by the ocean surface; enable/glIsEnabled(GL_SCISSOR_TEST)
-  // sets a counter instead (T104b) and the draw path logs first use.
+  // glScissor / GL_SCISSOR_TEST (Jak X split screen; off by default like GL)
+  bool scissor_test = false;
+  int sc_x = 0, sc_y = 0, sc_w = 0, sc_h = 0;
 };
+constexpr u32 kScissorUnclipped = 4096;  // larger than any target: the target clips
 
 // ---- core entry points (implemented across T104b/T105/T106) ------------------
 // state
@@ -211,6 +216,10 @@ void blend_equation(u32 mode);
 void depth_mask(bool flag);
 void depth_func(u32 func);
 void viewport(int x, int y, int w, int h);
+void scissor(int x, int y, int w, int h);
+bool scissor_used();  // GL_SCISSOR_TEST was enabled at least once since the process started
+DkScissor scissor_rect();  // what a draw must use now: the box, or everything when disabled
+void reset_scissor_for_tests();
 void clear_color(float r, float g, float b, float a);
 void clear_stencil(int s);  // §7.2 phase 2: glClearStencil value (GL default 0)
 void clear(u32 mask);  // recorded; emitted at draw time (T106)
@@ -352,6 +361,7 @@ ShadowState& shadow();
 VaoObj* bound_vao();
 BufferObj* buffer(u32 name);
 u32 bound_array_buffer();
+u32 bound_vertex_array();
 u32 bound_program();
 u32 active_unit();
 u32 bound_texture(u32 unit);
@@ -426,6 +436,33 @@ u32 pending_target_level();         // mip level attached to the pending offscre
 u32 pending_target_depth_dk_tex();  // T126: depth attachment of the pending FBO (0 = none)
 u32 bound_framebuffer();
 void pending_target_consumed();
+// ---- Jak X car paint (AI-assisted): shadow render targets ----------------------
+// CarTextureRenderer renders INTO a loader texture. Those are pool (dktexgpu) ids, often
+// BCn and never render targets, so dkgl gives each one an RGBA8 mipped render target of
+// its own (the "shadow"): attaching the pool id to an FBO attaches the shadow, which
+// starts as a drawn copy of the original, and once something was drawn to it every dkgl
+// sample of the pool id (and resolve_texture_id) reads the shadow instead.
+// Off (every path behaves as before) until hooks are installed: Jak X only.
+struct ForeignTexHooks {
+  // size of a LIVE pool texture; false = unknown or freed
+  bool (*size)(u32 id, u32* w, u32* h);
+  void (*release)(u32 dk_id);  // fence-safe release of a shadow's image
+};
+// null = off; also drops every existing shadow (through the old hooks)
+void set_foreign_tex_hooks(const ForeignTexHooks* hooks);
+constexpr u32 kMaxShadowTextures = 128;
+u32 shadow_texture_count();
+u32 shadow_gl_of(u32 pool_id);  // the shadow's dkgl id, 0 = none
+// the id to sample for a bound `id`: its shadow once drawn to (unless that shadow is the
+// current render target), else `id` itself
+u32 sampled_tex_id(u32 id);
+void note_target_drawn();    // flush_pending: a draw is about to land on the bound FBO
+bool draw_target_unbacked();  // the bound FBO's pool texture got no shadow: skip the draw
+void sweep_shadow_textures();  // frame_begin: free shadows whose original died
+// glGetTexLevelParameteriv(GL_TEXTURE_WIDTH / HEIGHT) on the current unit's texture.
+// Writes nothing while the hooks are off (as before: the call was a no-op).
+void get_tex_level_parameter(int level, u32 pname, int* out);
+
 // bit0 min_linear | bit1 mag_linear | bit2 mip_linear | bit3 repeat_s | bit4 repeat_t.
 // `unit`: a sampler object bound there wins over the texture's own params.
 constexpr u32 kSamplerCombos = 32;  // == dk_device.cpp kDkglSamplerCount

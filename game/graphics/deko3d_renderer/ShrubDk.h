@@ -51,8 +51,10 @@ inline constexpr int kJak3Buckets[10] = {
 inline constexpr int kJak3NumPasses = 10;
 // Jak X (AI-assisted): shrub-l{0..5}-shrub-vp0, jak2 DMA shape.
 inline constexpr auto& kJakXBuckets = dkjakx::kShrubBuckets;
-inline constexpr int kJakXNumPasses = dkjakx::kLevels;
-inline constexpr int kMaxPasses = kJak3NumPasses;  // capture arrays sized for any game (10)
+inline constexpr int kJakXNumPasses = dkjakx::kViewports * dkjakx::kLevels;
+// capture arrays sized for any game (jak x: 6 levels x 2 viewports)
+inline constexpr int kMaxPasses =
+    kJakXNumPasses > kJak3NumPasses ? kJakXNumPasses : kJak3NumPasses;
 
 // T70: read both shrub buckets (same reads as GL Shrub::render, jak1: no proto-vis mask).
 void capture_chain(const void* data, uint32_t start_offset);

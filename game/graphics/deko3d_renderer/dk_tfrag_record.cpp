@@ -3,6 +3,7 @@
 // Called from dkdev::present_frame (via set_world_recorder) after the colour + depth
 // clear, so it must never touch the cmd buffer's memory or submit anything itself.
 #include "game/graphics/deko3d_renderer/TFragmentDk.h"
+#include "game/graphics/deko3d_renderer/dk_jakx_split.h"
 #include "game/graphics/deko3d_renderer/ShrubDk.h"
 #include "game/graphics/deko3d_renderer/TieDk.h"
 
@@ -89,9 +90,18 @@ void record_list(const FrameDraws& f, int fb_w, int fb_h, int k, int range = -1,
   DkCmdBuf cb = dkdev::cmd_handle();
   const DkGpuAddr data = dkMemBlockGetGpuAddr(dkdev::data_mem());
 
-  // Fixed state for every tfrag draw.
-  DkViewport vp = {0.0f, 0.0f, (float)fb_w, (float)fb_h, 0.0f, 1.0f};
+  // Fixed state for every tfrag draw. The whole screen, except Jak X split screen: GL
+  // select_viewport's rects for the player this range belongs to (dk_jakx_split.h).
+  const auto& views = dkjakx::record_views();
+  const auto rects = dkjakx::view_rects(views, dkjakx::record_view(), fb_w, fb_h);
+  DkViewport vp = {(float)rects.viewport.x, (float)rects.viewport.y, (float)rects.viewport.w,
+                   (float)rects.viewport.h, 0.0f, 1.0f};
   dkCmdBufSetViewports(cb, 0, &vp, 1);
+  if (views.split()) {
+    DkScissor sc = {(uint32_t)rects.scissor.x, (uint32_t)rects.scissor.y,
+                    (uint32_t)rects.scissor.w, (uint32_t)rects.scissor.h};
+    dkCmdBufSetScissors(cb, 0, &sc, 1);
+  }
   DkShader vsh = k == 1 ? dkdev::shrub_vsh() : dkdev::tfrag3_vsh();
   DkShader fsh = k == 1 ? dkdev::shrub_fsh() : dkdev::tfrag3_fsh();
   DkShader const* sh[] = {&vsh, &fsh};
@@ -268,6 +278,10 @@ void record_list(const FrameDraws& f, int fb_w, int fb_h, int k, int range = -1,
                           c.idx_count, 1, 0, 0, 0);
       draws++;
     }
+  }
+  if (views.split()) {  // the other users of the command buffer assume the whole screen
+    DkScissor sc = {0, 0, (uint32_t)fb_w, (uint32_t)fb_h};
+    dkCmdBufSetScissors(cb, 0, &sc, 1);
   }
   // jak2/jak3 record one pass per call: add the passes up, the last one of the frame reports.
   static uint32_t s_sum_draws[3] = {}, s_sum_fast[3] = {};

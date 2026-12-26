@@ -1,4 +1,5 @@
 #include "game/graphics/deko3d_renderer/TFragmentDk.h"
+#include "game/graphics/deko3d_renderer/dk_jakx_split.h"  // Jak X split screen
 #include "game/graphics/deko3d_renderer/dk_jakx_buckets.h"
 
 // DK_HOST_REPLAY (R1, AI-assisted): test/test_dk_tfrag_replay.cpp compiles this file on the
@@ -256,11 +257,11 @@ constexpr BucketPass kJak3Passes[20] = {
     {kJak3Lvl(jak3::BucketId::TFRAG_L0_ALPHA, jak3::BucketId::TFRAG_L1_ALPHA, 9),
      false, false, true, TK::TRANS, TK::TRANS},
 };
-// Jak X (AI-assisted), viewport 0: same shape as jak2 -- 6 NORMAL then 6 TRANS passes, table in
-// dk_jakx_buckets.h.
-constexpr std::array<BucketPass, 12> build_jakx_passes() {
-  std::array<BucketPass, 12> t{};
-  for (int i = 0; i < 12; i++) {
+// Jak X (AI-assisted): same shape as jak2 -- 6 NORMAL then 6 TRANS passes per viewport, table in
+// dk_jakx_buckets.h (viewport 1 only has data in split screen).
+constexpr std::array<BucketPass, dkjakx::kTfragPasses.size()> build_jakx_passes() {
+  std::array<BucketPass, dkjakx::kTfragPasses.size()> t{};
+  for (int i = 0; i < (int)t.size(); i++) {
     const auto& p = dkjakx::kTfragPasses[i];
     const TK kind = p.alpha ? TK::TRANS : TK::NORMAL;
     t[i] = {p.bucket, false, false, p.alpha, kind, kind};
@@ -275,7 +276,9 @@ constexpr int kJak3NumPassesT = sizeof(kJak3Passes) / sizeof(kJak3Passes[0]);
 constexpr int kMaxOf3(int a, int b, int c) {
   return a > b ? (a > c ? a : c) : (b > c ? b : c);
 }
-constexpr int kMaxPasses = kMaxOf3(kNumPasses, kJak2NumPassesT, kJak3NumPassesT);  // 20 (jak3)
+constexpr int kJakXNumPassesT = (int)dkjakx::kTfragPasses.size();
+constexpr int kMaxPasses =  // 24 (jak x)
+    kMaxOf3(kJakXNumPassesT, kJak2NumPassesT, kMaxOf3(kNumPasses, kJak3NumPassesT, kNumPasses));
 // The active table (defaults to jak1 so the file is safe before set_game, same pattern
 // as dkgl_frame.cpp's s_bucket_ids).
 const BucketPass* s_passes = kJak1Passes;
@@ -353,6 +356,8 @@ bool looks_like_tfrag_init(const DmaFollower& d) {
 // The game's visibility strings of this frame, one per level (see capture_fog_gen2; jak1: walk_bucket).
 uint8_t s_occ[10][128 * 16];
 bool s_occ_valid[10] = {};
+uint8_t s_occ_vp1[dkjakx::kLevels][dkjakx::kVisBytes];  // Jak X split screen, viewport 1
+bool s_occ_vp1_valid[dkjakx::kLevels] = {};
 
 // One bucket, same reads as TFragment::render (non-child mode). Returns true with
 // out->pc filled when the bucket carried tfrag data.
@@ -618,6 +623,24 @@ static void capture_fog_gen2(const void* data, uint32_t buckets_base) {
   for (int i = 0; i < s_occ_levels; i++) {
     s_occ_valid[i] = false;
   }
+  for (bool& v : s_occ_vp1_valid) {
+    v = false;
+  }
+  if (s_viewport_offset) {  // Jak X: one block of strings per viewport
+    const auto views = dkjakx::parse_vis_bucket(data, buckets_base);
+    memcpy(s_fog, &views.fog, 4);
+    for (int i = 0; i < dkjakx::kLevels; i++) {
+      if (views.occ[0][i]) {
+        memcpy(s_occ[i], views.occ[0][i], dkjakx::kVisBytes);
+        s_occ_valid[i] = true;
+      }
+      if (views.occ[1][i]) {
+        memcpy(s_occ_vp1[i], views.occ[1][i], dkjakx::kVisBytes);
+        s_occ_vp1_valid[i] = true;
+      }
+    }
+    return;
+  }
   DmaFollower d(data, buckets_base + 16 * s_vis_bucket);
   d.read_and_advance();  // the bucket's own NEXT (size 0)
   for (int i = 0; i < s_fog_levels && !d.ended(); i++) {
@@ -649,12 +672,15 @@ static bool jak1_occlusion_wanted() {
 #endif
 }
 
-const uint8_t* occlusion_string_level(int level) {
+const uint8_t* occlusion_string_level(int level, int view) {
   if (s_occ_levels == 0 && !jak1_occlusion_wanted()) {
     return nullptr;
   }
   if (level < 0 || level >= 10 || !occlusion_enabled()) {
     return nullptr;
+  }
+  if (view == 1) {
+    return level < dkjakx::kLevels && s_occ_vp1_valid[level] ? s_occ_vp1[level] : nullptr;
   }
   return s_occ_valid[level] ? s_occ[level] : nullptr;
 }
@@ -665,6 +691,10 @@ const uint8_t* occlusion_string_level(int level) {
 const uint8_t* occlusion_string(int pass) {
   if (s_occ_levels == 0) {
     return occlusion_string_level(pass == 1 || pass >= 5 ? 1 : 0);
+  }
+  if (s_viewport_offset) {  // Jak X: 12 passes per viewport
+    return occlusion_string_level(pass % s_occ_levels,
+                                  pass / (2 * dkjakx::kLevels));
   }
   return occlusion_string_level(pass % s_occ_levels);
 }

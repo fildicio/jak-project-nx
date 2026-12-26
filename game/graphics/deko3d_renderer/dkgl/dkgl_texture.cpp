@@ -38,6 +38,7 @@ struct TexObj {
   // T126: depth texture -> the frame depth alias; depth + renderbuffer -> own Z24S8 target
   bool depth = false;
   bool renderbuffer = false;
+  u32 shadow_of = 0;  // Jak X car paint: the pool id this render target stands in for
 };
 struct FboObj {
   bool live = false;
@@ -199,7 +200,230 @@ u32 materialize(TexObj& t, u32 gl_id) {
   return t.dk_tex_id;
 }
 
+// ---- Jak X car paint: shadow render targets (see dkgl_state.h) --------------------
+struct Shadow {
+  u32 gl_id = 0;             // 0 = only a requested size so far
+  u32 req_w = 0, req_h = 0;  // glTexImage2D on the pool id (bigger than the original)
+  bool drawn = false;
+};
+std::unordered_map<u32, Shadow> g_shadows;  // by pool id
+ForeignTexHooks g_foreign{nullptr, nullptr};
+bool g_logged_shadow_cap = false;
+u32 g_copy_program = 0, g_copy_vao = 0, g_copy_vbo = 0;
+
+bool foreign_size(u32 id, u32* w, u32* h) {
+  return g_foreign.size && id != 0 && id < kTexIdBase && g_foreign.size(id, w, h);
+}
+
+// the image and the texture slot go, a requested size stays
+void drop_shadow_target(Shadow& s) {
+  TexObj* t = tex_by_gl(s.gl_id);
+  if (t) {
+    if (t->dk_tex_id != 0) {
+      g_exported.erase(t->dk_tex_id);
+      if (g_foreign.release) {
+        g_foreign.release(t->dk_tex_id);
+      }
+    }
+    for (FboObj& f : g_fbos) {
+      if (f.live && f.attached_tex == s.gl_id) {
+        f.attached_tex = 0;
+      }
+    }
+    forget_texture_binding(s.gl_id);
+    *t = TexObj{};
+    ++g_tex_param_epoch;
+  }
+  s.gl_id = 0;
+  s.drawn = false;
+}
+
+// Draw the original into the freshly attached shadow (the caller's FBO), with the car
+// layer program at rgba = 1. A draw, not a 2D-engine blit: the original may be BCn.
+// Every piece of GL state it touches is put back.
+void copy_into_shadow(u32 pool_id, int w, int h) {
+  const ShadowState saved_state = shadow();
+  const u32 saved_vao = bound_vertex_array();
+  const u32 saved_array = bound_array_buffer();
+  const u32 saved_program = bound_program();
+  const u32 saved_unit = active_unit();
+  const u32 saved_tex = bound_texture(0);
+  const u32 saved_sampler = g_unit_sampler[0];
+
+  if (g_copy_program == 0) {
+    hint_program_name("car_texture_layer");
+    const u32 vs = create_shader(gl::VERTEX_SHADER);
+    const u32 fs = create_shader(gl::FRAGMENT_SHADER);
+    g_copy_program = create_program();
+    attach_shader(g_copy_program, vs);
+    attach_shader(g_copy_program, fs);
+    link_program(g_copy_program);
+    delete_shader(vs);
+    delete_shader(fs);
+    hint_program_name("");
+    static const float kQuad[8] = {-1, -1, -1, 1, 1, -1, 1, 1};
+    gen_vertex_arrays(1, &g_copy_vao);
+    gen_buffers(1, &g_copy_vbo);
+    bind_vertex_array(g_copy_vao);
+    bind_buffer(gl::ARRAY_BUFFER, g_copy_vbo);
+    buffer_data(gl::ARRAY_BUFFER, sizeof(kQuad), kQuad, gl::STATIC_DRAW);
+    enable_vertex_attrib_array(0);
+    vertex_attrib_pointer(0, 2, gl::FLOAT, false, 2 * sizeof(float), nullptr);
+  }
+
+  viewport(0, 0, w, h);
+  disable(gl::BLEND);
+  disable(gl::DEPTH_TEST);
+  disable(gl::STENCIL_TEST);
+  color_mask(true, true, true, true);
+  use_program(g_copy_program);
+  uniform4f(get_uniform_location(g_copy_program, "rgba"), 1.f, 1.f, 1.f, 1.f);
+  uniform1f(get_uniform_location(g_copy_program, "alpha_scale"), 1.f);
+  active_texture(gl::TEXTURE0);
+  bind_sampler(0, 0);
+  set_bound_texture(pool_id);
+  bind_vertex_array(g_copy_vao);
+  draw_arrays(gl::TRIANGLE_STRIP, 0, 4);
+
+  set_bound_texture(saved_tex);
+  bind_sampler(0, saved_sampler);
+  active_texture(gl::TEXTURE0 + saved_unit);
+  use_program(saved_program);
+  bind_vertex_array(saved_vao);
+  bind_buffer(gl::ARRAY_BUFFER, saved_array);
+  shadow() = saved_state;
+}
+
+// The shadow of a live pool texture, created (slot only) on first need. 0 = cap / full.
+u32 shadow_for(u32 pool_id, u32 orig_w, u32 orig_h) {
+  auto it = g_shadows.find(pool_id);
+  if (it != g_shadows.end() && it->second.gl_id != 0) {
+    return it->second.gl_id;
+  }
+  if (it == g_shadows.end()) {
+    if (g_shadows.size() >= kMaxShadowTextures) {
+      if (!g_logged_shadow_cap) {
+        g_logged_shadow_cap = true;
+        std::fprintf(stderr, "[dkgl] car paint: %u shadow textures in use, no more\n",
+                     kMaxShadowTextures);
+      }
+      return 0;
+    }
+    it = g_shadows.emplace(pool_id, Shadow{}).first;
+  }
+  u32 gl_id = 0;
+  gen_textures(1, &gl_id);
+  TexObj* t = tex_by_gl(gl_id);
+  if (!t) {
+    return 0;
+  }
+  Shadow& s = it->second;
+  t->w = (int)(s.req_w ? s.req_w : orig_w);
+  t->h = (int)(s.req_h ? s.req_h : orig_h);
+  t->levels = 1;
+  while (((u32)(t->w > t->h ? t->w : t->h) >> t->levels) != 0) {
+    ++t->levels;
+  }
+  t->shadow_of = pool_id;
+  s.gl_id = gl_id;
+  s.drawn = false;
+  return gl_id;
+}
+
 }  // namespace
+
+void set_foreign_tex_hooks(const ForeignTexHooks* hooks) {
+  for (auto& [id, s] : g_shadows) {
+    drop_shadow_target(s);
+  }
+  g_shadows.clear();
+  g_logged_shadow_cap = false;
+  g_foreign = hooks ? *hooks : ForeignTexHooks{nullptr, nullptr};
+}
+u32 shadow_texture_count() {
+  u32 n = 0;
+  for (const auto& [id, s] : g_shadows) {
+    n += s.gl_id ? 1u : 0u;
+  }
+  return n;
+}
+u32 shadow_gl_of(u32 pool_id) {
+  const auto it = g_shadows.find(pool_id);
+  return it == g_shadows.end() ? 0u : it->second.gl_id;
+}
+u32 sampled_tex_id(u32 id) {
+  if (g_shadows.empty() || id >= kTexIdBase) {
+    return id;
+  }
+  const auto it = g_shadows.find(id);
+  if (it == g_shadows.end() || !it->second.drawn) {
+    return id;
+  }
+  const FboObj* f = fbo_by_id(g_bound_fbo);
+  return (f && f->attached_tex == it->second.gl_id) ? id : it->second.gl_id;
+}
+void note_target_drawn() {
+  if (g_shadows.empty()) {
+    return;
+  }
+  const FboObj* f = fbo_by_id(g_bound_fbo);
+  TexObj* t = f ? tex_by_gl(f->attached_tex) : nullptr;
+  if (!t || t->shadow_of == 0) {
+    return;
+  }
+  // CarTextureRenderer switches ATTACHMENTS on one FBO, which is not a leave, so the
+  // barrier is armed by the draw itself
+  t->was_rendered_to = true;
+  t->barrier_done = false;
+  const auto it = g_shadows.find(t->shadow_of);
+  if (it != g_shadows.end()) {
+    it->second.drawn = true;
+  }
+}
+bool draw_target_unbacked() {
+  if (!g_foreign.size) {
+    return false;
+  }
+  const FboObj* f = fbo_by_id(g_bound_fbo);
+  return f && f->attached_tex != 0 && f->attached_tex < kTexIdBase;
+}
+void sweep_shadow_textures() {
+  for (auto it = g_shadows.begin(); it != g_shadows.end();) {
+    u32 w = 0, h = 0;
+    if (foreign_size(it->first, &w, &h)) {
+      ++it;
+      continue;
+    }
+    drop_shadow_target(it->second);
+    it = g_shadows.erase(it);
+  }
+}
+void get_tex_level_parameter(int level, u32 pname, int* out) {
+  if (!g_foreign.size || !out || level < 0 || level >= 16 ||
+      (pname != gl::TEXTURE_WIDTH && pname != gl::TEXTURE_HEIGHT)) {
+    return;
+  }
+  const u32 bound = bound_texture(active_unit());
+  u32 w = 0, h = 0;
+  const TexObj* t = tex_by_gl(bound);
+  if (!t) {
+    const auto it = g_shadows.find(bound);
+    if (it != g_shadows.end()) {
+      t = tex_by_gl(it->second.gl_id);
+      w = it->second.req_w;
+      h = it->second.req_h;
+    }
+    if (!t && w == 0 && !foreign_size(bound, &w, &h)) {
+      return;
+    }
+  }
+  if (t) {
+    w = (u32)t->w;
+    h = (u32)t->h;
+  }
+  const u32 v = (pname == gl::TEXTURE_WIDTH ? w : h) >> level;
+  *out = (int)(v ? v : 1u);
+}
 
 void set_drop_dk_images(bool on) {
   s_drop_dk_images = on;
@@ -334,6 +558,22 @@ bool tex_image_2d(int level, u32 internal_format, int w, int h, u32 format, u32 
                   const void* data) {
   (void)format;
   TexObj* t = tex_by_gl(bound_texture(active_unit()));
+  if (!t && level == 0 && w > 0 && h > 0) {
+    // Jak X car paint: a pool texture "resized" before it is rendered to
+    const u32 bound = bound_texture(active_unit());
+    u32 ow = 0, oh = 0;
+    if (foreign_size(bound, &ow, &oh) &&
+        (g_shadows.count(bound) || g_shadows.size() < kMaxShadowTextures)) {
+      Shadow& s = g_shadows[bound];
+      const TexObj* have = tex_by_gl(s.gl_id);
+      if (have && (have->w != w || have->h != h)) {
+        drop_shadow_target(s);
+      }
+      s.req_w = (u32)w;
+      s.req_h = (u32)h;
+      return true;
+    }
+  }
   if (!t || level < 0 || level >= 16) {
     return false;
   }
@@ -641,6 +881,9 @@ u64 rev_blit_count() {
 // here, and tex_sub_image_2d materializes single-level images and resets `levels`, so
 // `levels > 1` implies the image was created with that many mip levels.
 void generate_mips_flush(u32 gl_id) {
+  if (const u32 s = shadow_gl_of(gl_id)) {
+    gl_id = s;  // Jak X car paint
+  }
   TexObj* t = tex_by_gl(gl_id);
   if (!t || t->depth || t->renderbuffer || t->levels <= 1 || t->w <= 0 || t->h <= 0) {
     return;
@@ -691,6 +934,14 @@ bool framebuffer_texture_2d(u32 target, u32 attachment, u32 tex_name, int level)
     }
     return tex_by_gl(tex_name) != nullptr;
   }
+  // Jak X car paint: a pool texture as colour target -> its shadow
+  u32 pool_id = 0, pool_w = 0, pool_h = 0;
+  if (foreign_size(tex_name, &pool_w, &pool_h)) {
+    if (const u32 s = shadow_for(tex_name, pool_w, pool_h)) {
+      pool_id = tex_name;
+      tex_name = s;
+    }
+  }
   if (f->attached_tex != tex_name || f->level != (u32)level) {
     f->attached_tex = tex_name;
     f->level = level > 0 ? (u32)level : 0;
@@ -701,8 +952,12 @@ bool framebuffer_texture_2d(u32 target, u32 attachment, u32 tex_name, int level)
   if (!t) {
     return false;
   }
-  if (t->dk_tex_id == 0) {
-    return materialize(*t, tex_name) != 0;  // false only if the dk create failed
+  const bool fresh = t->dk_tex_id == 0;
+  if (fresh && materialize(*t, tex_name) == 0) {
+    return false;  // only if the dk create failed
+  }
+  if (pool_id != 0 && !g_shadows[pool_id].drawn) {
+    copy_into_shadow(pool_id, t->w, t->h);
   }
   return true;
 }
@@ -776,7 +1031,11 @@ u32 check_framebuffer_status() {
 // ---- pool seam + T106 accessors -------------------------------------------------
 u32 resolve_texture_id(u32 gl_id) {
   if (gl_id < kTexIdBase) {
-    return gl_id;  // not a dkgl pseudo id (real dktexgpu id from the pool path)
+    const u32 sampled = sampled_tex_id(gl_id);  // Jak X car paint
+    if (sampled == gl_id) {
+      return gl_id;  // not a dkgl pseudo id (real dktexgpu id from the pool path)
+    }
+    gl_id = sampled;
   }
   TexObj* t = tex_by_gl(gl_id);
   if (!t) {

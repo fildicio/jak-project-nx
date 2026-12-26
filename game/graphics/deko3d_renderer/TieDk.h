@@ -54,7 +54,7 @@ inline constexpr int kJak3NumPasses = 10;
 // Jak X (AI-assisted): tie-l{0..5}-tfrag-vp0. Two record ranges per pass, like jak2 (NORMAL at
 // TIE, envmap at ETIE); the alpha / water categories are drawn by dkgl.
 inline constexpr auto& kJakXBuckets = dkjakx::kTieBuckets;
-inline constexpr int kJakXNumPasses = dkjakx::kLevels;
+inline constexpr int kJakXNumPasses = dkjakx::kViewports * dkjakx::kLevels;
 // jak2 draws the envmap categories from the separate ETIE_L{n}_TFRAG bucket (GL
 // Tie3AnotherCategory reuses this pass's camera), so each pass has TWO record ranges:
 // 2*pass = NORMAL + wind (at TIE_L{n}), 2*pass + 1 = envmap base + shine (at ETIE_L{n}).
@@ -64,7 +64,9 @@ inline constexpr int kRangesPerPass = 2;
 // ETIE_L{n}_ALPHA (TRANS_ENVMAP base + shine), TIE_L{n}_WATER (WATER), ETIE_L{n}_WATER
 // (WATER_ENVMAP base + shine) -- 6 record ranges per pass, in that slot order.
 inline constexpr int kJak3RangesPerPass = 6;
-inline constexpr int kMaxPasses = kJak3NumPasses;  // capture arrays sized for any game (10)
+// capture arrays sized for any game (jak x: 6 levels x 2 viewports)
+inline constexpr int kMaxPasses =
+    kJakXNumPasses > kJak3NumPasses ? kJakXNumPasses : kJak3NumPasses;
 
 // T73: read both tie buckets (same reads as GL Tie3::set_up_common_data_from_dma, jak1).
 void capture_chain(const void* data, uint32_t start_offset);
