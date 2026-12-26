@@ -295,6 +295,13 @@ constexpr int count_dkgl_buckets() {
 }
 inline constexpr auto kDkglBuckets = make_dkgl_buckets(nullptr);
 static_assert(count_dkgl_buckets() == kNumDkgl, "kNumDkgl must match the table");
+constexpr int count_kind(Kind kind) {
+  int n = 0;
+  for (const auto& b : kDkglBuckets) {
+    n += b.kind == kind;
+  }
+  return n;
+}
 
 // GL Sprite3 / background_common: split screen viewports aren't centered on the screen.
 // pc_camera = 4 columns x 4 rows, as make_new_cam_mat returns it.

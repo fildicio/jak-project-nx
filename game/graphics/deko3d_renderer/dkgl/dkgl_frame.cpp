@@ -3097,6 +3097,9 @@ bool init_jakx(TexturePool* pool, Loader* loader, int loaded) {
       s_renderers[list_index(b.id)] = masters[slot_of(b)];
     }
   }
+  // these two live in one variable each: a second bucket would free the first one's renderer
+  static_assert(dkjakx::count_kind(Kind::Blit) == 1 &&
+                dkjakx::count_kind(Kind::OceanMidFar) == 1);
   VisDataHandler* vis = nullptr;
   for (const auto& b : dkjakx::kDkglBuckets) {
     const char* name = dkjakx::kBucketNames[b.id];
@@ -3124,10 +3127,8 @@ bool init_jakx(TexturePool* pool, Loader* loader, int loaded) {
         s_renderers[i] = s_mid_far.get();
         break;
       case Kind::OceanNear:
-        s_near = std::make_unique<OceanNear>(name, b.id);
-        s_near->init_shaders(s_srs->shaders);
-        s_near->init_textures(*pool, GameVersion::JakX);
-        s_renderers[i] = s_near.get();
+        // one per viewport: a single s_near would free the first one while the list still uses it
+        s_renderers[i] = add(std::make_unique<OceanNear>(name, b.id));
         break;
       case Kind::TieMaster:
         break;  // above

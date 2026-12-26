@@ -594,3 +594,25 @@ TEST(JakXDk, Jak1Jak2Jak3DkglTablesUnchanged) {
             0x20af143677229599ull);
   EXPECT_EQ(hash(renderer, "build_jak3_splits() {", "return t;"), 0xe39f71dbaacbcf0eull);
 }
+
+// Crash at the first track with water: both viewports' near ocean renderers were stored in one
+// unique_ptr, so the bucket list kept a pointer to the deleted first one. In init_jakx a renderer
+// kept in a plain (not indexed) variable must have exactly one bucket.
+TEST(JakXDk, SharedVariablesHoldOneBucketOnly) {
+  EXPECT_EQ(dkjakx::count_kind(Kind::OceanNear), dkjakx::kViewports);
+  const std::string src = file_util::read_text_file(
+      file_util::get_jak_project_dir() / "game/graphics/deko3d_renderer/dkgl/dkgl_frame.cpp");
+  const size_t from = src.find("bool init_jakx(");
+  const size_t to = src.find("void jakx_log_undrawn", from);
+  ASSERT_NE(from, std::string::npos);
+  ASSERT_NE(to, std::string::npos);
+  const size_t loop = src.find("switch (b.kind)", from);
+  ASSERT_LT(loop, to);
+  const std::string body = src.substr(loop, to - loop);
+  const std::regex plain("(s_[a-z0-9_]+) =\\s*std::make_(unique|shared)<(\\w+)>");
+  std::set<std::string> found;
+  for (std::sregex_iterator it(body.begin(), body.end(), plain), end; it != end; ++it) {
+    found.insert((*it)[3]);
+  }
+  EXPECT_EQ(found, (std::set<std::string>{"BlitDisplays", "OceanMidAndFar", "FullScreenDraw"}));
+}
