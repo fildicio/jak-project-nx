@@ -40,7 +40,9 @@ PROGRAMS = ["ocean_common", "ocean_envmap", "ocean_envmap_haze",
             # Jak X (AI-assisted): the animator, distorter, car-texture, motion-blur and
             # force-to-gpu programs its GL renderers select. Loaded only when the game is Jak X.
             "tex_anim_jakx", "sprite_distort_jakx", "sprite_distort_instanced_jakx",
-            "car_texture_layer", "motion_blur", "plain_texture"]
+            "car_texture_layer", "motion_blur", "plain_texture",
+            # Jak X movies: GL MovieRenderer
+            "movie_yuv"]
 
 HEIGHT_SCALE = "1.0"        # jak1 (Shader.cpp)
 SCISSOR_HEIGHT = "448.0"    # jak1 (Shader.cpp)
@@ -57,7 +59,9 @@ UNIFORM_RE = re.compile(
 # sampler `framebuffer_tex` (GL binds it on unit 0 via setup_opengl_from_draw_mode's
 # GL_TEXTURE0) -> binding 0 too.
 SAMPLER_RE = re.compile(
-    r"^[ \t]*uniform[ \t]+sampler2D[ \t]+(tex_T(\d+)|tex|framebuffer_tex)[ \t]*;", re.M)
+    r"^[ \t]*uniform[ \t]+sampler2D[ \t]+(tex_T(\d+)|tex|framebuffer_tex|tex_[yuv])[ \t]*;", re.M)
+# movie_yuv: MovieRenderer binds the three planes to units 0, 1, 2
+PLANE_UNITS = {"tex_y": 0, "tex_u": 1, "tex_v": 2}
 # conservative std140: every member a 16-byte slot; mat4 four slots
 SLOT = {"float": 16, "int": 16, "uint": 16, "bool": 16, "unsigned int": 16,
         "vec2": 16, "vec3": 16, "vec4": 16, "ivec2": 16, "ivec3": 16, "ivec4": 16,
@@ -126,7 +130,7 @@ def transform(src: str, stage: str, prog: str, locs: dict):
     src = UBO_BLOCK_RE.sub(ubo, src)
 
     def sampler(m):
-        n = int(m.group(2)) if m.group(2) is not None else 0
+        n = int(m.group(2)) if m.group(2) is not None else PLANE_UNITS.get(m.group(1), 0)
         if not 0 <= n <= 31:  # DK_NUM_TEXTURE_BINDINGS; DirectRenderer uses tex_T20
             sys.exit(f"{prog}.{stage}: sampler {m.group(1)} binding {n} out of range")
         return f"layout(binding = {n}) uniform highp sampler2D {m.group(1)};"

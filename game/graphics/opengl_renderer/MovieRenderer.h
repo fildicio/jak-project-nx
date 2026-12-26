@@ -24,6 +24,9 @@ class MovieRenderer {
   void upload(const std::shared_ptr<const VideoFrame>& frame);
 
   GLuint m_textures[3];
+#ifdef __SWITCH__
+  std::vector<u32> m_rgba;  // one plane at a time, reused every frame
+#endif
   int m_width = 0;
   int m_height = 0;
   std::shared_ptr<const VideoFrame> m_uploaded_frame;
