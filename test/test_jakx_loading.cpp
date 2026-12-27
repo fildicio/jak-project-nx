@@ -13,6 +13,8 @@
 #include "game/kernel/jakx/kmemcard.h"
 #include "game/runtime.h"
 #include "game/graphics/opengl_renderer/car_paint_cache.h"
+#include "game/graphics/opengl_renderer/invisible_draw.h"
+
 #include "gtest/gtest.h"
 
 TEST(JakXLoading, EveryCarPanelKeepsItsOwnPaint) {
@@ -219,4 +221,22 @@ TEST(JakXLoading, DoesNotLookForTrackPartsOnEveryFrame) {
   EXPECT_GE(looks, 15);
   EXPECT_LE(looks, 21);
   EXPECT_TRUE(track_parts::LookAgainLater().may_look(0));  // the first look is at once
+}
+
+TEST(JakXGraphics, OnlyAFullyTransparentLayerIsSkipped) {
+  struct V {
+    unsigned char rgba[4];
+  };
+  V clear[3] = {{{0, 0, 0, 0}}, {{9, 9, 9, 0}}, {{0, 0, 0, 0}}};
+  EXPECT_TRUE(invisible_draw::all_alpha_zero(clear, 3));
+  clear[2].rgba[3] = 1;  // the first frame of a fade must be drawn
+  EXPECT_FALSE(invisible_draw::all_alpha_zero(clear, 3));
+  EXPECT_FALSE(invisible_draw::all_alpha_zero(clear, 0));
+  using M = GsAlpha::BlendMode;
+  EXPECT_TRUE(invisible_draw::blend_keeps_dest_at_zero_alpha(M::SOURCE, M::DEST, M::SOURCE, M::DEST));
+  // fixed alpha: the vertex alpha says nothing
+  EXPECT_FALSE(invisible_draw::blend_keeps_dest_at_zero_alpha(M::SOURCE, M::DEST, M::ZERO_OR_FIXED,
+                                                              M::DEST));
+  EXPECT_FALSE(invisible_draw::blend_keeps_dest_at_zero_alpha(M::SOURCE, M::ZERO_OR_FIXED,
+                                                              M::SOURCE, M::ZERO_OR_FIXED));
 }

@@ -273,35 +273,10 @@ void FramebufferCopier::copy_now(int render_fb_w, int render_fb_h, GLuint render
   copy_region_now(render_fb_w, render_fb_h, render_fb, 0, 0, render_fb_w, render_fb_h);
 }
 
-void FramebufferCopier::copy_region_now(int render_fb_w,
-                                        int render_fb_h,
-                                        GLuint render_fb,
-                                        int x0,
-                                        int y0,
-                                        int x1,
-                                        int y1) {
-  // Clamp the requested region to the source framebuffer. A zero/negative area
-  // means the caller has nothing on screen to copy (e.g. the effect is fully
-  // off-screen), so skip the GPU work entirely instead of blitting nothing.
-  if (x0 < 0) {
-    x0 = 0;
-  }
-  if (y0 < 0) {
-    y0 = 0;
-  }
-  if (x1 > render_fb_w) {
-    x1 = render_fb_w;
-  }
-  if (y1 > render_fb_h) {
-    y1 = render_fb_h;
-  }
-  if (x1 <= x0 || y1 <= y0) {
-    return;
-  }
-
-  if (m_fbo_width != render_fb_w || m_fbo_height != render_fb_h) {
-    m_fbo_width = render_fb_w;
-    m_fbo_height = render_fb_h;
+void FramebufferCopier::resize(int w, int h) {
+  if (m_fbo_width != w || m_fbo_height != h) {
+    m_fbo_width = w;
+    m_fbo_height = h;
 
     // FIX 60 (AI-assisted): never redefine a texture that is still attached to a
     // live framebuffer. The 2026-09-28 Switch crash report symbolised to
@@ -331,6 +306,56 @@ void FramebufferCopier::copy_region_now(int render_fb_w,
     ASSERT(glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE);
     glBindFramebuffer(GL_FRAMEBUFFER, prev_fbo);
   }
+}
+
+void FramebufferCopier::copy_scaled_now(int render_fb_w,
+                                        int render_fb_h,
+                                        GLuint render_fb,
+                                        int dst_w,
+                                        int dst_h) {
+  if (dst_w <= 0 || dst_h <= 0) {
+    return;
+  }
+  resize(dst_w, dst_h);
+  glBindTexture(GL_TEXTURE_2D, m_fbo_texture);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+  glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+  glBindTexture(GL_TEXTURE_2D, 0);
+
+  glBindFramebuffer(GL_READ_FRAMEBUFFER, render_fb);
+  glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_fbo);
+  glBlitFramebuffer(0, 0, render_fb_w, render_fb_h, 0, 0, dst_w, dst_h, GL_COLOR_BUFFER_BIT,
+                    GL_LINEAR);
+  glBindFramebuffer(GL_FRAMEBUFFER, render_fb);
+}
+
+void FramebufferCopier::copy_region_now(int render_fb_w,
+                                        int render_fb_h,
+                                        GLuint render_fb,
+                                        int x0,
+                                        int y0,
+                                        int x1,
+                                        int y1) {
+  // Clamp the requested region to the source framebuffer. A zero/negative area
+  // means the caller has nothing on screen to copy (e.g. the effect is fully
+  // off-screen), so skip the GPU work entirely instead of blitting nothing.
+  if (x0 < 0) {
+    x0 = 0;
+  }
+  if (y0 < 0) {
+    y0 = 0;
+  }
+  if (x1 > render_fb_w) {
+    x1 = render_fb_w;
+  }
+  if (y1 > render_fb_h) {
+    y1 = render_fb_h;
+  }
+  if (x1 <= x0 || y1 <= y0) {
+    return;
+  }
+
+  resize(render_fb_w, render_fb_h);
 
   glBindFramebuffer(GL_READ_FRAMEBUFFER, render_fb);
   glBindFramebuffer(GL_DRAW_FRAMEBUFFER, m_fbo);

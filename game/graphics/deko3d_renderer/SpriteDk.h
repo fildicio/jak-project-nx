@@ -284,6 +284,12 @@ struct LowresRun {
 // The contiguous run of eligible draws with the most coverage. One run = one blend back, and the
 // draw order against the full-res draws around it stays the game's.
 LowresRun pick_lowres_run(const std::vector<DrawCmd>& draws);
+// FIX 212: the run above plus every other run that wins its own depth copy + blend back, in draw
+// order. left = coverage (in screens) of eligible draws that stay at full resolution.
+std::vector<LowresRun> pick_lowres_runs(const std::vector<DrawCmd>& draws,
+                                        int fb_w,
+                                        int fb_h,
+                                        float* left);
 // Does the layer save more pixels than it costs? was_on lowers the bar (no flip-flop).
 bool lowres_pays(float cover, int fb_w, int fb_h, bool was_on);
 

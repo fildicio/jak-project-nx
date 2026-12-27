@@ -287,6 +287,25 @@ TEST(SpriteLowres, RunSkipsWhatALayerCannotDo) {
   EXPECT_EQ(dksprite::pick_lowres_run({}).count, 0u);
 }
 
+TEST(SpriteLowres, SeveralRunsWhenEachPays) {
+  using B = dkpipe::Blend;
+  const auto wall = lr_draw(B::SrcAlphaSub, 50.f);  // cannot go in a layer: splits the runs
+  const std::vector<dksprite::DrawCmd> d = {lr_draw(B::StdAlpha, 3.f), wall,
+                                            lr_draw(B::StdAlpha, 0.5f), wall,
+                                            lr_draw(B::StdAlpha, 2.f), lr_draw(B::PremulAdd, 3.f)};
+  float left = -1.f;
+  const auto runs = dksprite::pick_lowres_runs(d, 1280, 720, &left);
+  ASSERT_EQ(runs.size(), 2u);  // in draw order, never covering a draw in between
+  EXPECT_EQ(runs[0].first, 0u);
+  EXPECT_EQ(runs[0].count, 1u);
+  EXPECT_EQ(runs[1].first, 4u);
+  EXPECT_EQ(runs[1].count, 2u);
+  EXPECT_FLOAT_EQ(left, 0.5f);
+  // a lone small run is still kept (Jak X: particles are always 360 lines high)
+  EXPECT_EQ(dksprite::pick_lowres_runs({lr_draw(B::StdAlpha, 0.1f)}, 1280, 720, &left).size(), 1u);
+  EXPECT_TRUE(dksprite::pick_lowres_runs({wall}, 1280, 720, &left).empty());
+}
+
 TEST(SpriteLowres, OnlyUsedWhenItPays) {
   EXPECT_EQ(dksprite::lowres_height(720), 360);    // handheld
   EXPECT_EQ(dksprite::lowres_height(1080), 540);   // docked

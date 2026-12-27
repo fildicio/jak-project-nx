@@ -566,6 +566,7 @@ int s_cur_bucket = -1;
 // sky bucket turned out menu-sized (drew <= kSkyMenuDrawMax) -- an exemption miss that
 // would blur the backdrop; pure diagnostic, logged as `late` in the dkgl stats line.
 bool s_sky_menu_entry = false;
+bool s_sky_cleared = false;  // FIX 211: this frame's sky layer started with a clear, not a copy
 u64 s_sky_menu_late = 0;
 // FIX 143 probe (AI-assisted): jak3's sky bucket had NO counter -- "sky halfres" is
 // jak2-gated (sky_halfres_wants), so a sky that stopped drawing on jak3 (desert "kinda
@@ -1668,6 +1669,22 @@ bool sky_halfres_begin() {
     s_sky_w = hw;
     s_sky_h = hh;
   }
+  // FIX 211 (AI-assisted): Jak X draws its sky first and starts it with a layer over the whole
+  // screen, so there is no picture underneath worth copying: clear instead. Only when the bucket
+  // before it (the menu backdrop) drew nothing this frame.
+  s_sky_cleared = false;
+  if (g_game_version == GameVersion::JakX) {
+    const int blit = list_index((int)jakx::BucketId::BLIT);
+    if (blit >= 0 && s_lists[blit].draws == 0) {
+      bind_framebuffer(s_sky_fbo);
+      clear_color(0.f, 0.f, 0.f, 1.f);
+      clear(gl::COLOR_BUFFER_BIT);  // emitted by the first draw
+      viewport(0, 0, hw, hh);
+      s_sky_cleared = true;
+      s_sky_halfres_frames++;
+      return true;
+    }
+  }
   // read FBO 0 = the frame target (like the distort snapshot); bind the sky FBO so the
   // blit's dst resolves to its attached texture, then downscale the frame into it.
   bind_framebuffer_target(gl::READ_FRAMEBUFFER, 0);
@@ -1689,6 +1706,12 @@ bool sky_halfres_begin() {
 // untouched, while round-tripping it through the half-res target (720 -> 360 -> 720, linear)
 // would blur the whole frame. Menus/loads/fades hit this path.
 void sky_halfres_end(bool drew) {
+  if (s_sky_cleared) {
+    if (!drew) {
+      consume_pending_clear();  // must not hit whatever target is bound next
+    }
+    clear_color(0.f, 0.f, 0.f, 0.f);  // back to the GL default
+  }
   bind_framebuffer(0);  // leaves the sky FBO: T106 marks its texture rendered-to
   if (!drew) {
     // GL no-op frame: skip the composite (the downscale snapshot already ran and is

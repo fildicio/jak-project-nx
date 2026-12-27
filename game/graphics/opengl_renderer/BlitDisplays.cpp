@@ -333,6 +333,14 @@ void BlitDisplays::draw_debug_window() {
 #endif
 }
 
+namespace {
+#ifdef __SWITCH__
+constexpr int kMotionBlurDivisor = 2;
+#else
+constexpr int kMotionBlurDivisor = 1;
+#endif
+}  // namespace
+
 void BlitDisplays::apply_motion_blur(SharedRenderState* render_state, ScopedProfilerNode& prof) {
   if (m_motion_blurs.empty()) {
     return;
@@ -347,10 +355,12 @@ void BlitDisplays::apply_motion_blur(SharedRenderState* render_state, ScopedProf
   glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ZERO, GL_ONE);
 
   for (const auto& blur : m_motion_blurs) {
-    m_blur_new_copier.copy_now(fb_w, fb_h, render_state->render_fb);
+    // FIX 210: half-size source on the Switch (360p in handheld). Only blurred pixels come from it.
+    m_motion_blur_copier.copy_scaled_now(fb_w, fb_h, render_state->render_fb,
+                                         fb_w / kMotionBlurDivisor, fb_h / kMotionBlurDivisor);
     glBindFramebuffer(GL_FRAMEBUFFER, render_state->render_fb);
     glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D, m_blur_new_copier.texture());
+    glBindTexture(GL_TEXTURE_2D, m_motion_blur_copier.texture());
 
     const float x = (float)blur.min_x / blur.full_sx;
     const float w = (float)blur.sx / blur.full_sx;

@@ -752,6 +752,9 @@ static bool hides_bucket(int b) {
          s_effect_test.hides(dkeffect::part_of_bucket(dkjakx::kBucketNames[b]));
 }
 
+// parts of the sprite bucket, "b9001".. in the log (the bucket's own number = texture animations)
+constexpr int kProfDistort = 9001, kProfParticles = 9002, kProfGlow = 9003;
+
 static void prof_unit(int& k, int label) {
   if (s_gpu_prof && k < dkdev::kGpuProfMax - 1) {
     s_prof_label[k] = label;
@@ -787,7 +790,7 @@ static void prof_report() {
   for (int k = 0; k < s_prof_units; k++) {
     order[k] = k;
   }
-  const int top = std::min(12, s_prof_units);
+  const int top = std::min(16, s_prof_units);
   std::partial_sort(order, order + top, order + s_prof_units,
                     [](int x, int y) { return s_prof_ms[x] > s_prof_ms[y]; });
   char line[512];
@@ -869,11 +872,14 @@ void record_gen2_dkgl(const Gen2NativeSplit* splits,
     flush_natives(sprite_bucket);
     prof_unit(unit, sprite_bucket);
     dkgl::record_tex_anim();  // T125: gem composites exist before the sprite bucket samples them
+    prof_unit(unit, kProfDistort);
     dkgl::record_distort();   // T127: GL draws the distorter before the sprites (it samples
                               // the frame as it is BEFORE the sprite draws)
+    prof_unit(unit, kProfParticles);
     if (!s_effect_test.hides(dkeffect::Part::Particles)) {
       dksprite::record_world(fb_w, fb_h);
     }
+    prof_unit(unit, kProfGlow);
     dkgl::record_glow();  // T126: GL render_jak2/jak3 draws the glow right after the HUD sprites
     sprite_done = true;
   };

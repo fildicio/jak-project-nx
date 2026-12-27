@@ -770,6 +770,33 @@ LowresRun pick_lowres_run(const std::vector<DrawCmd>& draws) {
   return best;
 }
 
+std::vector<LowresRun> pick_lowres_runs(const std::vector<DrawCmd>& draws,
+                                        int fb_w,
+                                        int fb_h,
+                                        float* left) {
+  std::vector<LowresRun> runs;
+  const LowresRun best = pick_lowres_run(draws);
+  *left = 0.f;
+  for (size_t i = 0; i < draws.size();) {
+    if (!lowres_eligible(draws[i])) {
+      i++;
+      continue;
+    }
+    LowresRun r;
+    r.first = i;
+    for (; i < draws.size() && lowres_eligible(draws[i]); i++) {
+      r.count++;
+      r.cover += draws[i].cover;
+    }
+    if (r.first == best.first || lowres_pays(r.cover, fb_w, fb_h, false)) {
+      runs.push_back(r);
+    } else {
+      *left += r.cover;
+    }
+  }
+  return runs;
+}
+
 bool lowres_pays(float cover, int fb_w, int fb_h, bool was_on) {
   if (fb_w <= 0 || fb_h <= lowres_height(fb_h)) {
     return false;

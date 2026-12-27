@@ -5,6 +5,8 @@
 
 #include "game/graphics/opengl_renderer/background/background_common.h"
 #include "game/graphics/opengl_renderer/GfxDrawStats.h"
+#include "game/graphics/opengl_renderer/buckets.h"
+#include "game/graphics/opengl_renderer/invisible_draw.h"
 
 #include "common/dma/gs.h"
 #include "common/log/log.h"
@@ -375,6 +377,17 @@ void DirectRenderer::flush_pending(SharedRenderState* render_state, ScopedProfil
   // NOTE: sometimes we want to update the GL state without actually rendering anything, such as sky
   // textures, so we only return after we've updated the full state
   if (m_prim_buffer.vert_count == 0) {
+    return;
+  }
+
+  // FIX 209: only the last bucket of the frame, where no later draw can depend on its depth.
+  if (render_state->version == GameVersion::JakX &&
+      m_my_id == (int)jakx::BucketId::DEBUG_NO_ZBUF2 && !m_prim_gl_state.texture_enable &&
+      m_blend_state.alpha_blend_enable &&
+      invisible_draw::blend_keeps_dest_at_zero_alpha(m_blend_state.a, m_blend_state.b,
+                                                     m_blend_state.c, m_blend_state.d) &&
+      invisible_draw::all_alpha_zero(m_prim_buffer.vertices.data(), m_prim_buffer.vert_count)) {
+    m_prim_buffer.vert_count = 0;
     return;
   }
 

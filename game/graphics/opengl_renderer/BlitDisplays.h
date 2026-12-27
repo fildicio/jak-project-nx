@@ -67,6 +67,7 @@ class BlitDisplays : public BucketRenderer {
   std::unique_ptr<FramebufferCopier> m_copier;
   FramebufferCopier m_blur_old_copier;
   FramebufferCopier m_blur_new_copier;
+  FramebufferCopier m_motion_blur_copier;  // own one: its size differs from the full-size copies
   GpuTexture* m_gpu_tex;
   u32 m_tbp;
   bool m_copy_back_pending = false;

@@ -114,12 +114,16 @@ class FramebufferCopier {
                        int y0,
                        int x1,
                        int y1);
+  // FIX 210 (AI-assisted): the whole frame, scaled to dst_w x dst_h and sampled with filtering.
+  void copy_scaled_now(int render_fb_w, int render_fb_h, GLuint render_fb, int dst_w, int dst_h);
   void copy_back_now(int render_fb_w, int render_fb_h, GLuint render_fb);
   u64 texture() const { return m_fbo_texture; }
   int width() const { return m_fbo_width; }
   int height() const { return m_fbo_height; }
 
  private:
+  void resize(int w, int h);
+
   GLuint m_fbo = 0, m_fbo_texture = 0;
   int m_fbo_width = 640, m_fbo_height = 480;
 };

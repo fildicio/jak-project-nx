@@ -193,6 +193,16 @@ void record_world(int fb_w, int fb_h, int view) {
 
   // FIX 177: decided before any state is bound (creating the layer submits its own commands)
   const LowresRun run = pick_lowres_run(f.draws);
+  float cover_left = 0.f;
+  const std::vector<LowresRun> runs = pick_lowres_runs(f.draws, fb_w, fb_h, &cover_left);
+  auto in_run = [&](size_t i) {
+    for (const LowresRun& r : runs) {
+      if (i >= r.first && i < r.first + r.count) {
+        return true;
+      }
+    }
+    return false;
+  };
   const bool lowres = !views.split() &&  // the layer covers the whole screen
                       lowres_decide(run.cover, fb_w, fb_h) && run.count > 0 &&
                       lowres_ready(fb_w, fb_h);
@@ -253,7 +263,7 @@ void record_world(int fb_w, int fb_h, int view) {
     if (c.view != view) {
       continue;
     }
-    const bool want_layer = lowres && i >= run.first && i < run.first + run.count;
+    const bool want_layer = lowres && in_run(i);
     if (want_layer != in_layer) {
       switch_layer(want_layer);
     }
@@ -317,9 +327,10 @@ void record_world(int fb_w, int fb_h, int view) {
                     f.no_tex, f.dropped, s_misses, s_early_draws, f.mode3,
                     (unsigned long long)mode3_total());
     if (lowres_mode() != LowresMode::Off) {  // FIX 177
-      switch_run_logf("[dk] low-res particles: frames=%u/600 cover now=%.2f max=%.2f run=%u/%u",
+      switch_run_logf("[dk] low-res particles: frames=%u/600 cover now=%.2f max=%.2f run=%u/%u "
+                      "layers=%u full-res cover=%.2f",
                       s_lr_frames, run.cover, s_lr_cover_max, (unsigned)run.count,
-                      (unsigned)f.draws.size());
+                      (unsigned)f.draws.size(), (unsigned)runs.size(), cover_left);
       s_lr_frames = 0;
       s_lr_cover_max = 0.f;
     }
