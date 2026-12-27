@@ -12,6 +12,7 @@
 #include "game/kernel/common/kmemcard.h"
 #include "game/kernel/jakx/kmemcard.h"
 #include "game/runtime.h"
+#include "game/system/hid/fire_press_count.h"
 #include "game/graphics/opengl_renderer/car_paint_cache.h"
 #include "game/graphics/opengl_renderer/invisible_draw.h"
 
@@ -239,4 +240,18 @@ TEST(JakXGraphics, OnlyAFullyTransparentLayerIsSkipped) {
                                                               M::DEST));
   EXPECT_FALSE(invisible_draw::blend_keeps_dest_at_zero_alpha(M::SOURCE, M::ZERO_OR_FIXED,
                                                               M::SOURCE, M::ZERO_OR_FIXED));
+}
+
+TEST(JakXInput, GunPressCounterShowsAPressTheGameMissed) {
+  fire_press::Counter c;
+  c.sent();
+  for (bool down : {false, true, true, true, false}) {  // held for 3 frames: one press
+    c.game_read(down);
+  }
+  EXPECT_EQ(c.total_sent(), 1u);
+  EXPECT_EQ(c.total_seen(), 1u);
+  c.sent();  // came and went between two reads
+  c.game_read(false);
+  EXPECT_EQ(c.total_sent(), 2u);
+  EXPECT_EQ(c.total_seen(), 1u);
 }

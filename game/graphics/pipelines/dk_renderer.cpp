@@ -34,6 +34,7 @@
 #include "common/util/Timer.h"
 
 #include "game/graphics/display.h"
+#include "game/system/hid/fire_press_count.h"
 #include "game/graphics/opengl_renderer/buckets.h"  // §7.2 phase 1: jak2::BucketId splits
 #include "game/graphics/pipelines/dk_device.h"
 #include "game/graphics/deko3d_renderer/dk_effect_test.h"
@@ -1456,6 +1457,13 @@ void DkDisplay::process_events() {
       process_switch_grab_combo((SDL_GamepadButton)evt.gbutton.button,
                                 evt.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN);
     }
+    if (evt.type == SDL_EVENT_GAMEPAD_BUTTON_DOWN) {
+      if (evt.gbutton.button == SDL_GAMEPAD_BUTTON_LEFT_SHOULDER) {
+        fire_press::g_l1.sent();
+      } else if (evt.gbutton.button == SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER) {
+        fire_press::g_r1.sent();
+      }
+    }
     m_display_manager->process_sdl_event(evt);
     m_input_manager->process_sdl_event(evt);
   }
@@ -1484,6 +1492,10 @@ void DkDisplay::render() {
       dk_loader_start();  // T49
     }
   }
+  m_input_manager->poll_keyboard_data();
+  m_input_manager->poll_mouse_data();
+  m_input_manager->finish_polling();
+  process_events();
   m_display_manager->process_ee_events();
   m_input_manager->process_ee_events();
   m_display_manager->set_game_size(Gfx::g_global_settings.lbox_w, Gfx::g_global_settings.lbox_h);
@@ -1821,14 +1833,6 @@ void DkDisplay::render() {
     std::this_thread::sleep_for(std::chrono::milliseconds(16));
   }
 
-  // FIX 206: read the controller right before the game is woken for its next frame. It was read at
-  // the top of this loop, after the wake-up, so the game always saw buttons that were a frame old.
-  // (Idea: the Switch 2 fork measured one frame less input delay this way.)
-  m_input_manager->poll_keyboard_data();
-  m_input_manager->poll_mouse_data();
-  m_input_manager->finish_polling();
-  process_events();
-
   // FIX 19: frame_idx must advance every iteration -- it is the engine's liveness signal.
   {
     std::unique_lock<std::mutex> lock(g_dk->sync_mutex);
@@ -1942,6 +1946,9 @@ void DkDisplay::render() {
       prof_report();
       if (s_gpu_prof && g_game_version == GameVersion::JakX) {
         switch_platform::switch_log_clocks();
+        switch_run_logf("[pad] gun presses since boot, sent/seen by the game | L1 %u/%u | R1 %u/%u",
+                        fire_press::g_l1.total_sent(), fire_press::g_l1.total_seen(),
+                        fire_press::g_r1.total_sent(), fire_press::g_r1.total_seen());
       }
       const dkdev::UploadStats up = dkdev::take_upload_stats();
       switch_run_logf("[dk] uploads %d | cpu waits %d, %.1f ms total, max %.1f ms", up.uploads,
