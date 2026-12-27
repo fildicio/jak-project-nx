@@ -17,9 +17,9 @@
 
 namespace snd {
 /// Gain for the Switch. Measured with all sliders at 100%: Jak 1 averages -20 dB, the others about
-/// -31 dB. This brings all four to roughly the same loudness.
+/// -31 dB. This brings all four to roughly the same loudness (x1.5 / x3 was still too quiet).
 inline float switch_gain(GameVersion game) {
-  return game == GameVersion::Jak1 ? 1.5f : 3.f;
+  return game == GameVersion::Jak1 ? 2.5f : 6.f;
 }
 
 class Loudness {
@@ -35,10 +35,19 @@ class Loudness {
     if (peak * m_now > kCeiling) {
       m_now = kCeiling / peak;
     }
+    m_loudest_in = std::max(m_loudest_in, int(peak));
+    m_loudest_out = std::max(m_loudest_out, int(peak * m_now));
     s16Output out;
     out.left = s16(std::lrint(in.left * m_now));
     out.right = s16(std::lrint(in.right * m_now));
     return out;
+  }
+
+  /// Loudest sample before and after the gain since the last call, for the log.
+  void TakeLoudest(int& in, int& out) {
+    in = m_loudest_in;
+    out = m_loudest_out;
+    m_loudest_in = m_loudest_out = 0;
   }
 
  private:
@@ -46,5 +55,7 @@ class Loudness {
   static constexpr float kRecover = 1.f / (0.2f * 48000.f);  // 0.2 s at 48 kHz
   float m_gain;
   float m_now;
+  int m_loudest_in = 0;
+  int m_loudest_out = 0;
 };
 }  // namespace snd

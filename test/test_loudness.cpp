@@ -50,6 +50,19 @@ TEST(Loudness, ComesBackAfterALoudMoment) {
   EXPECT_NEAR(l.Run({1000, 0}).left, 4000, 40);
 }
 
+TEST(Loudness, ReportsTheLoudestSampleOnce) {
+  snd::Loudness l(2.f);
+  l.Run({-1000, 10});
+  l.Run({500, 0});
+  int in, out;
+  l.TakeLoudest(in, out);
+  EXPECT_EQ(in, 1000);
+  EXPECT_EQ(out, 2000);
+  l.TakeLoudest(in, out);
+  EXPECT_EQ(in, 0);
+  EXPECT_EQ(out, 0);
+}
+
 TEST(Loudness, SilenceStaysSilent) {
   snd::Loudness l(8.f);
   for (int i = 0; i < 1000; i++) {
@@ -60,8 +73,8 @@ TEST(Loudness, SilenceStaysSilent) {
 }
 
 TEST(Loudness, TheQuietGamesGetMore) {
-  EXPECT_FLOAT_EQ(snd::switch_gain(GameVersion::Jak1), 1.5f);
+  EXPECT_FLOAT_EQ(snd::switch_gain(GameVersion::Jak1), 2.5f);
   for (auto g : {GameVersion::Jak2, GameVersion::Jak3, GameVersion::JakX}) {
-    EXPECT_FLOAT_EQ(snd::switch_gain(g), 3.f);
+    EXPECT_FLOAT_EQ(snd::switch_gain(g), 6.f);
   }
 }
