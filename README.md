@@ -110,7 +110,7 @@ You can now start the game from hbmenu with full memory (hold **R** while openin
 
 ---
 
-### Jak X: Combat Racing (Beta)
+### Jak X: Combat Racing
 
 Jak X lives in the `jakx-port` branch: use the source archive of the Jak X release (not the one for Jak 1-3) for Step 1, and the USA v2.00 disc. The steps are the same:
 
