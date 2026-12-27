@@ -91,7 +91,7 @@ int scePadRead(int port, int /*slot*/, u8* rdata) {
 
     cpad->button0 = 0;
     for (size_t i = 0; i < pad_data.value()->button_data.size(); i++) {
-      cpad->button0 |= pad_data.value()->button_data.at(i) << i;
+      cpad->button0 |= (pad_data.value()->button_data.at(i).look() ? 1 : 0) << i;
     }
     if (port == 0) {
       fire_press::g_l1.game_read(cpad->button0 & (1 << PadData::ButtonIndex::L1));

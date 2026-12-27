@@ -711,6 +711,23 @@
   (set! v-wpn-yellow-chain-gun-II-rapid-fire-control-params v1-57)
   )
 
+;; og:preserve-this added
+(defun rapid-fire-clock-while-idle! ((arg0 rapid-fire-control) (arg1 int) (arg2 int))
+  "The shot clock only runs in the firing state, which lasts 0.1s after the last press. The default gun
+   needs 0.15s per shot, so a quick tap could end before its shot came out. Let the clock also run
+   while the gun rests: arg1 = now, arg2 = time of the last press. At most one shot is saved up, so
+   the gun never fires faster than its rate."
+  (let ((idle (- (- arg1 arg2) 35))
+        (rof (the-as int (-> arg0 params rof)))
+        )
+    (if (> idle 0)
+        (set! (-> arg0 shot-clock) (the-as uint (min rof (+ (the-as int (-> arg0 shot-clock)) idle))))
+        )
+    )
+  0
+  (none)
+  )
+
 (deftype v-wpn-yellow-chain-gun (vehicle-weapon-slot)
   ((last-fire-event  time-frame)
    (firecontrol      rapid-fire-control)
@@ -775,6 +792,8 @@
          (when (if v1-2
                    (send-event (the-as gunmount-drawable (handle->process (-> v1-2 wpn-drawable-left))) 'armed)
                    )
+           ;; og:preserve-this added
+           (rapid-fire-clock-while-idle! (-> self firecontrol) (the-as int (current-time)) (the-as int (-> self last-fire-event)))
            (set-time! (-> self last-fire-event))
            (go-virtual firing)
            )
@@ -1192,6 +1211,8 @@
          (when (if v1-2
                    (send-event (the-as gunmount-drawable (handle->process (-> v1-2 wpn-drawable-left))) 'armed)
                    )
+           ;; og:preserve-this added
+           (rapid-fire-clock-while-idle! (-> self firecontrol) (the-as int (current-time)) (the-as int (-> self last-fire-event)))
            (set! (-> self last-fire-event) (the-as handle (current-time)))
            (go-virtual firing)
            )

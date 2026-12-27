@@ -36,6 +36,7 @@ add_executable(goalc-test
         ${CMAKE_CURRENT_LIST_DIR}/test_dk_proto_vis.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_sound_pause.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_loader_chunks.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/test_latched_button.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_bug_fixes_195_200.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_level_neighbors.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_jakx_loading.cpp
