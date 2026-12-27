@@ -228,6 +228,9 @@ void Player::Tick(s16Output* stream, int samples) {
   std::scoped_lock lock(mTickLock);
   static int htick = 200;
   static int stick = 48000;
+#ifdef __SWITCH__
+  static Loudness s_loudness(switch_gain(g_game_version));
+#endif
   for (int i = 0; i < samples; i++) {
     // The handlers expect to tick at 240hz
     // 48000/240 = 200
@@ -298,6 +301,10 @@ void Player::Tick(s16Output* stream, int samples) {
             (int)mHandlers.size(),
             (unsigned)g_snd_vol0_plays.exchange(0, std::memory_order_relaxed),
             (unsigned)s_aud_cb_late.exchange(0, std::memory_order_relaxed));
+        int loudest_in, loudest_out;
+        s_loudness.TakeLoudest(loudest_in, loudest_out);
+        switch_run_logf("[aud] loudness x%.1f: loudest sample %d -> %d of 32767",
+                        switch_gain(g_game_version), loudest_in, loudest_out);
         aud_report_top(0, "rejected");
         aud_report_top(1, "cut-off");
         aud_report_top_instant();
@@ -311,7 +318,6 @@ void Player::Tick(s16Output* stream, int samples) {
     stick++;
     htick++;
 #ifdef __SWITCH__
-    static Loudness s_loudness(switch_gain(g_game_version));
     *stream++ = s_loudness.Run(mSynth.Tick());
 #else
     *stream++ = mSynth.Tick();
