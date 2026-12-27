@@ -579,15 +579,19 @@ bool Loader::request_jakx_locked(const std::vector<std::string>& held) {
   }
   if (next.empty()) {
     // the cars and drivers of a race are requested one after the other: let those go first
+    const double now_ms =
+        std::chrono::duration<double, std::milli>(now.time_since_epoch()).count();
     if (m_in_update_blocking || now - m_wants_stable_since < std::chrono::milliseconds(700) ||
-        !room_for_track_part()) {
+        !m_ahead_check.may_look(now_ms)) {
       return false;
     }
     next = track_parts::next_request(held, true, [&](const std::string& name) {
       return have(name) || m_prefetch_retired.count(name) ||
              !fs::exists(m_base_path / fmt::format("{}.fr3", name));
     });
-    if (next.empty()) {
+    // the room last: measuring the heap walks through all of it
+    if (next.empty() || !room_for_track_part()) {
+      m_ahead_check.nothing_found(now_ms);
       return false;
     }
     fmt::print("[loader] track: reading {} ahead\n", next);

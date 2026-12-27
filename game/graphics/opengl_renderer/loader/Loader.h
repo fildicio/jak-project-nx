@@ -16,6 +16,7 @@
 #include "common/util/Timer.h"
 #include "common/versions/versions.h"
 
+#include "game/graphics/opengl_renderer/loader/track_parts.h"
 #include "game/graphics/opengl_renderer/loader/common.h"
 #include "game/graphics/texture/TexturePool.h"
 
@@ -235,4 +236,5 @@ class Loader {
   // FIX 36 Task 3 (AI-assisted): set by the renderer every frame on every
   // platform (see set_blackout); only read by the Switch budget logic.
   bool m_blackout = false;
+  track_parts::LookAgainLater m_ahead_check;  // Jak X
 };

@@ -100,4 +100,18 @@ inline bool in_menus(const std::vector<std::string>& held) {
   return std::find(held.begin(), held.end(), "menu2") != held.end();
 }
 
+/*!
+ * FIX 208: looking for a part to read ahead (and above all measuring the free memory) took 7 ms, on
+ * every frame of a race. After a look that found nothing to do or no room, wait before the next one.
+ */
+class LookAgainLater {
+ public:
+  static constexpr double kWaitMs = 500;
+  bool may_look(double now_ms) const { return now_ms >= m_next_ms; }
+  void nothing_found(double now_ms) { m_next_ms = now_ms + kWaitMs; }
+
+ private:
+  double m_next_ms = 0;
+};
+
 }  // namespace track_parts

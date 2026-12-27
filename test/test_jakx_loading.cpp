@@ -205,3 +205,18 @@ TEST(JakXLoading, FastLoadsOnlyInTheMenus) {
   EXPECT_FALSE(track_parts::in_menus({"jaklev", "spargusa", "menumap"}));
   EXPECT_FALSE(track_parts::in_menus({}));
 }
+
+TEST(JakXLoading, DoesNotLookForTrackPartsOnEveryFrame) {
+  track_parts::LookAgainLater check;
+  int looks = 0;
+  for (int frame = 0; frame < 600; frame++) {  // 10 s with nothing to read
+    const double now = 1000 + frame * 16.67;
+    if (check.may_look(now)) {
+      looks++;
+      check.nothing_found(now);
+    }
+  }
+  EXPECT_GE(looks, 15);
+  EXPECT_LE(looks, 21);
+  EXPECT_TRUE(track_parts::LookAgainLater().may_look(0));  // the first look is at once
+}
