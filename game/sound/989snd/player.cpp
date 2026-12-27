@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: ISC
 #include "player.h"
 
+#include "game/runtime.h"
+#include "game/sound/common/loudness.h"
+
 #include <fstream>
 
 #include "sfxblock.h"
@@ -307,7 +310,12 @@ void Player::Tick(s16Output* stream, int samples) {
 
     stick++;
     htick++;
+#ifdef __SWITCH__
+    static Loudness s_loudness(switch_gain(g_game_version));
+    *stream++ = s_loudness.Run(mSynth.Tick());
+#else
     *stream++ = mSynth.Tick();
+#endif
   }
 }
 

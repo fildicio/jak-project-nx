@@ -11,6 +11,8 @@
 #include "common/log/log.h"
 #include "common/util/json_util.h"
 
+#include "game/system/hid/latched_button.h"
+
 #if defined(__SWITCH__)
 #include "game/switch/sdl3_compat.h"
 #else
@@ -98,8 +100,7 @@ struct PadData {
             std::clamp(analog_data.at(AnalogIndex::RIGHT_Y), 0, 255)};
   }
 
-  std::array<bool, 16> button_data = {false, false, false, false, false, false, false, false,
-                                      false, false, false, false, false, false, false, false};
+  std::array<LatchedButton, 16> button_data;
   std::array<u8, 12> pressure_data = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0};
 
   // Normal Buttons
@@ -184,7 +185,7 @@ struct PadData {
 
   void clear() {
     for (auto& x : button_data) {
-      x = 0;
+      x.reset();
     }
     clear_analogs();
   }

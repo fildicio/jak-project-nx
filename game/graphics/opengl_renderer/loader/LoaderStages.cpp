@@ -2078,7 +2078,10 @@ class CollideLoaderStage : public LoaderStage {
 class StallLoaderStage : public LoaderStage {
  public:
   StallLoaderStage() : LoaderStage("stall") {}
-  bool run(Timer&, LoaderInput& /*data*/) override {
+  bool run(Timer&, LoaderInput& data) override {
+    if (loader_chunks::only_models(*data.lev_data->level)) {
+      return true;  // FIX 207: cars, drivers, characters: nothing to wait for
+    }
     m_count++;
     if (m_count > 10) {
       return true;

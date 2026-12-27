@@ -5,6 +5,8 @@
 
 #include "game/graphics/opengl_renderer/loader/loader_chunks.h"
 #include "game/switch/log_buffer.h"
+#include "common/custom_data/Tfrag3Data.h"
+
 #include "gtest/gtest.h"
 
 namespace {
@@ -85,4 +87,23 @@ TEST(SwitchLogBuffer, ThreadsLoseNothing) {
   }
   drain();
   EXPECT_EQ(all.size(), 4u * 2000 * 4);
+}
+
+TEST(LoaderChunks, OnlyModelLevelsSkipTheWait) {
+  auto level = std::make_unique<tfrag3::Level>();
+  EXPECT_TRUE(loader_chunks::only_models(*level));
+  level->merc_data.models.emplace_back();
+  level->textures.emplace_back();
+  EXPECT_TRUE(loader_chunks::only_models(*level));
+  level->tie_trees.back().emplace_back();  // any detail level counts, not only the first
+  EXPECT_FALSE(loader_chunks::only_models(*level));
+  level->tie_trees.back().clear();
+  level->tfrag_trees[1].emplace_back();
+  EXPECT_FALSE(loader_chunks::only_models(*level));
+  level->tfrag_trees[1].clear();
+  level->shrub_trees.emplace_back();
+  EXPECT_FALSE(loader_chunks::only_models(*level));
+  level->shrub_trees.clear();
+  level->hfrag.vertices.emplace_back();
+  EXPECT_FALSE(loader_chunks::only_models(*level));
 }
