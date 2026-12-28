@@ -2556,18 +2556,20 @@ InstructionARM64 add_f32_f32(Register dst, Register src) {
 }
 
 InstructionARM64 min_f32_f32(Register dst, Register src) {
-  // https://www.scs.stanford.edu/~zyedidia/arm64/fmin_float.html
+  // https://www.scs.stanford.edu/~zyedidia/arm64/fminnm_float.html
   // Single-precision (ftype == 00)
-  // FMIN <Sd>, <Sn>, <Sm>
-  return InstructionARM64(Base(0b0001111000100000010110, 22), Rd(dst.hw_id(instr_set)),
+  // FMINNM <Sd>, <Sn>, <Sm>
+  // The NM forms return the number when one input is NaN, FMIN/FMAX return the NaN. x86 minss/maxss
+  // drop a NaN first input too, and the game code relies on that to clamp bad values (FIX 218).
+  return InstructionARM64(Base(0b0001111000100000011110, 22), Rd(dst.hw_id(instr_set)),
                           Rn(dst.hw_id(instr_set)), Rm(src.hw_id(instr_set)));
 }
 
 InstructionARM64 max_f32_f32(Register dst, Register src) {
-  // https://www.scs.stanford.edu/~zyedidia/arm64/fmax_float.html
+  // https://www.scs.stanford.edu/~zyedidia/arm64/fmaxnm_float.html
   // Single-precision (ftype == 00)
-  // FMAX <Sd>, <Sn>, <Sm>
-  return InstructionARM64(Base(0b0001111000100000010010, 22), Rd(dst.hw_id(instr_set)),
+  // FMAXNM <Sd>, <Sn>, <Sm>
+  return InstructionARM64(Base(0b0001111000100000011010, 22), Rd(dst.hw_id(instr_set)),
                           Rn(dst.hw_id(instr_set)), Rm(src.hw_id(instr_set)));
 }
 
@@ -2924,18 +2926,18 @@ InstructionARM64 mul_vf(Register dst, Register src1, Register src2) {
 }
 
 InstructionARM64 max_vf(Register dst, Register src1, Register src2) {
-  // https://www.scs.stanford.edu/~zyedidia/arm64/fmax_advsimd.html
-  // FMAX <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
+  // https://www.scs.stanford.edu/~zyedidia/arm64/fmaxnm_advsimd.html
+  // FMAXNM <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
   // 4 single precision floats
-  return InstructionARM64(Base(0b0100111000100000111101, 22), Rn(src1.hw_id(instr_set)),
+  return InstructionARM64(Base(0b0100111000100000110001, 22), Rn(src1.hw_id(instr_set)),
                           Rm(src2.hw_id(instr_set)), Rd(dst.hw_id(instr_set)));
 }
 
 InstructionARM64 min_vf(Register dst, Register src1, Register src2) {
-  // https://www.scs.stanford.edu/~zyedidia/arm64/fmin_advsimd.html
-  // FMIN <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
+  // https://www.scs.stanford.edu/~zyedidia/arm64/fminnm_advsimd.html
+  // FMINNM <Vd>.<T>, <Vn>.<T>, <Vm>.<T>
   // 4 single precision floats
-  return InstructionARM64(Base(0b0100111010100000111101, 22), Rn(src1.hw_id(instr_set)),
+  return InstructionARM64(Base(0b0100111010100000110001, 22), Rn(src1.hw_id(instr_set)),
                           Rm(src2.hw_id(instr_set)), Rd(dst.hw_id(instr_set)));
 }
 

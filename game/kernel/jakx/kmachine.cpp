@@ -4,6 +4,7 @@
 
 #include "common/symbols.h"
 
+#include "game/graphics/deko3d_renderer/dk_shrub_dist.h"
 #include "game/graphics/gfx.h"
 #include "game/graphics/jakx_texture_remap.h"
 #include "game/graphics/sceGraphicsInterface.h"
@@ -369,6 +370,13 @@ void PutDisplayEnv(u32 alp) {
 void aybabtu() {}
 
 //// PC Stuff
+// FIX 219 (AI-assisted): draw distances of a plant type, in game units
+static void pc_set_shrub_dist(u32 name, s32 near_dist, s32 far_dist) {
+  if (name) {
+    dkshrubdist::table().set(Ptr<String>(name)->data(), (float)near_dist, (float)far_dist);
+  }
+}
+
 void InitMachine_PCPort() {
   // PC Port added functions
   init_common_pc_port_functions(
@@ -384,6 +392,7 @@ void InitMachine_PCPort() {
   make_function_symbol_from_c("__pc-set-levels", (void*)kmachine_extras::pc_set_levels);
   make_function_symbol_from_c("__pc-set-active-levels",
                               (void*)kmachine_extras::pc_set_active_levels);
+  make_function_symbol_from_c("pc-set-shrub-dist", (void*)pc_set_shrub_dist);
   make_function_symbol_from_c("__pc-get-tex-remap", (void*)lookup_jakx_texture_dest_offset);
   make_function_symbol_from_c("pc-init-autosplitter-struct",
                               (void*)kmachine_extras::init_autosplit_struct);

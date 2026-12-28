@@ -23,6 +23,7 @@
 #include "game/graphics/deko3d_renderer/dk_buffer_pool.h"
 #include "game/graphics/deko3d_renderer/dk_index_ring.h"
 #include "game/graphics/deko3d_renderer/dk_proto_vis.h"
+#include "game/graphics/deko3d_renderer/dk_shrub_dist.h"
 #include "game/graphics/deko3d_renderer/dk_texture_gpu.h"
 #include "game/graphics/opengl_renderer/background/background_common.h"
 #include "game/graphics/opengl_renderer/loader/Loader.h"
@@ -63,6 +64,13 @@ int s_pass_count = dkshrub::kNumPasses;
 bool s_jak2_style = false;
 bool s_viewport_offset = false;  // Jak X: GL shifts pc_camera by the viewport offset
 std::unordered_map<const tfrag3::ShrubTree*, dkprotovis::Cache> s_pv;
+// FIX 219: the original draw distances, per proto of the tree
+struct DistCache {
+  uint64_t load_id = UINT64_MAX;
+  uint32_t seen = 0;
+  std::vector<dkshrubdist::Range> ranges;
+};
+std::unordered_map<const tfrag3::ShrubTree*, DistCache> s_dist;
 Captured s_cap[dkshrub::kMaxPasses];
 dktf::FrameDraws s_frame;
 
@@ -334,6 +342,23 @@ void build_frame(Loader* loader) {
       // planes as tie (add-pc-tfrag3-data), which already culls with them. Before, jak1 drew every
       // plant of both levels each frame (village2 + rolling: 5 ms GPU, 2.7 ms CPU).
       const bool cull = shrub_cull_enabled();
+      const std::vector<dkshrubdist::Range>* ranges = nullptr;
+      if (s_viewport_offset && cull && shrub_dist_cull_enabled()) {  // FIX 219, Jak X
+        DistCache& dc = s_dist[&tree];
+        if (dc.load_id != ld->load_id) {
+          dc.load_id = ld->load_id;
+          dc.seen = 0;
+        }
+        const uint32_t before = dc.seen;
+        dkshrubdist::table().lookup(tree.proto_names, &dc.seen, &dc.ranges);
+        if (before != dc.seen) {
+          const auto known = std::count_if(dc.ranges.begin(), dc.ranges.end(),
+                                           [](const auto& r) { return r.far_dist < 1e29f; });
+          switch_run_logf("[dk] shrub distances: %s, %d of %d plant types known",
+                          s_cap[b].pc.level_name, (int)known, (int)dc.ranges.size());
+        }
+        ranges = &dc.ranges;
+      }
       groups.resize(tree.static_draws.size());
       if (idx.size() < ic.sorted.size()) {
         idx.resize(ic.sorted.size());
@@ -341,6 +366,9 @@ void build_frame(Loader* loader) {
       u32 n = 0;
       for (size_t di = 0; di < tree.static_draws.size(); di++) {
         const uint32_t first = n;
+        const u16 proto = tree.static_draws[di].proto_idx;
+        const dkshrubdist::Range* range =
+            ranges != nullptr && proto < ranges->size() ? &(*ranges)[proto] : nullptr;
         for (const dkprep::ShrubChunk& c : ic.chunks[di]) {
           bool keep = !cull || sphere_in_view_ref(c.sphere, cam.planes);
           if (keep && fog_cull) {
@@ -353,10 +381,20 @@ void build_frame(Loader* loader) {
                             c.sphere.w() * grad_w;
             keep = f > fog_min;
           }
+          u32 count = c.count;
+          if (keep && range != nullptr) {
+            const float dx = c.sphere.x() - cp.trans.x();
+            const float dy = c.sphere.y() - cp.trans.y();
+            const float dz = c.sphere.z() - cp.trans.z();
+            const int q = dkshrubdist::quarters(
+                std::sqrt(dx * dx + dy * dy + dz * dz) - c.sphere.w(), *range);
+            keep = q > 0;
+            count = q > 0 ? c.quarter[q - 1] : 0;
+          }
           if (keep) {
-            memcpy(&idx[n], &ic.sorted[c.begin], c.count * sizeof(u32));
-            n += c.count;
-            s_frame.tris += c.tris;
+            memcpy(&idx[n], &ic.sorted[c.begin], count * sizeof(u32));
+            n += count;
+            s_frame.tris += (uint32_t)((uint64_t)c.tris * count / std::max(c.count, 1u));
           }
         }
         groups[di] = {(int)first, (int)(n - first)};

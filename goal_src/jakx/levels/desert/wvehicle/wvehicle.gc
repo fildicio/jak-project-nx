@@ -754,7 +754,8 @@
           (go (method-of-object this restart))
           )
         (let ((v1-103 (-> s4-0 position)))
-          (when (< (square 67108864.0) (vector-length-squared v1-103))
+          ;; og:preserve-this FIX 218 (AI-assisted): written this way round, a NaN position restarts too
+          (when (not (>= (square 67108864.0) (vector-length-squared v1-103)))
             (format #t "vehicle-go-restart (out of bounds ~M from origin)~%" (vector-length (-> s4-0 position)))
             (go (method-of-object this restart))
             )

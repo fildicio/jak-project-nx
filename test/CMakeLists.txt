@@ -45,6 +45,7 @@ add_executable(goalc-test
         ${CMAKE_CURRENT_LIST_DIR}/test_dk_upload_ring.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_thread_plan.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_dk_shrub_replay.cpp
+        ${CMAKE_CURRENT_LIST_DIR}/test_dk_shrub_dist.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_dk_tie_replay.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_dk_occlusion.cpp
         ${CMAKE_CURRENT_LIST_DIR}/test_dk_index_ring.cpp

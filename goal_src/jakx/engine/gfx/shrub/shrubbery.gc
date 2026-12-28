@@ -293,9 +293,17 @@
 (defmethod login ((this drawable-tree-instance-shrub))
   "Initialize the object after it is loaded."
   (let ((a0-1 (-> this info prototype-inline-array-shrub)))
-    (if (nonzero? a0-1)
-        (login a0-1)
+    (when (nonzero? a0-1)
+      (login a0-1)
+      ;; og:preserve-this FIX 219 (AI-assisted): tell the renderer how far each plant is drawn
+      (when (nonzero? pc-set-shrub-dist)
+        (dotimes (i (-> a0-1 length))
+          (let ((proto (-> a0-1 data i)))
+            (pc-set-shrub-dist (-> proto name) (the int (-> proto dists x)) (the int (-> proto dists w)))
+            )
+          )
         )
+      )
     )
   this
   )

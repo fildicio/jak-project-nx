@@ -23,6 +23,7 @@ struct ShrubChunk {
   uint32_t begin = 0;  // into ShrubTreeChunks::sorted
   uint32_t count = 0;
   uint32_t tris = 0;  // FIX 191: real triangles, for the log
+  uint32_t quarter[4] = {};  // FIX 219: indices in the first 1/4, 2/4, 3/4 and all of the strips
   math::Vector4f sphere;
 };
 struct ShrubTreeChunks {
@@ -42,7 +43,11 @@ inline uint32_t morton3(uint32_t x, uint32_t y, uint32_t z) {
   return spread(x) | (spread(y) << 1) | (spread(z) << 2);
 }
 
-inline void build_shrub_chunks(const tfrag3::ShrubTree& tree, ShrubTreeChunks& out) {
+// mix = the strips of a chunk in a mixed order, so that its first quarter is spread over the chunk
+// (FIX 219, Jak X only: the other games keep their order).
+inline void build_shrub_chunks(const tfrag3::ShrubTree& tree,
+                               ShrubTreeChunks& out,
+                               bool mix = false) {
   out.sorted.clear();
   out.sorted.reserve(tree.indices.size() + tree.indices.size() / 8);
   out.chunks.assign(tree.static_draws.size(), {});
@@ -95,6 +100,7 @@ inline void build_shrub_chunks(const tfrag3::ShrubTree& tree, ShrubTreeChunks& o
       c.count = n;
       c.tris = d.num_triangles;
       c.sphere = math::Vector4f(0.f, 0.f, 0.f, 1e30f);
+      std::fill(std::begin(c.quarter), std::end(c.quarter), n);
       dc.push_back(c);
       continue;
     }
@@ -114,12 +120,28 @@ inline void build_shrub_chunks(const tfrag3::ShrubTree& tree, ShrubTreeChunks& o
       ShrubChunk c;
       c.begin = (uint32_t)out.sorted.size();
       float mn[3] = {1e30f, 1e30f, 1e30f}, mx[3] = {-1e30f, -1e30f, -1e30f};
-      while (k < strips.size() && (c.count == 0 || c.count < kChunkIdx)) {
+      size_t end = k;
+      for (uint32_t idx = 0; end < strips.size() && (idx == 0 || idx < kChunkIdx); end++) {
+        idx += strips[end].len + 1;
+      }
+      if (mix) {
+        std::sort(strips.begin() + k, strips.begin() + end, [](const Strip& a, const Strip& b) {
+          const uint32_t ha = a.start * 2654435761u, hb = b.start * 2654435761u;
+          return ha != hb ? ha < hb : a.start < b.start;
+        });
+      }
+      const size_t first = k, strip_count = end - k;
+      while (k < end) {
         const Strip& st = strips[k++];
         out.sorted.insert(out.sorted.end(), in + st.start, in + st.start + st.len);
         out.sorted.push_back(kRestart);
         c.count += st.len + 1;
         c.tris += st.len > 2 ? st.len - 2 : 0;
+        for (size_t q = 0; q < 4; q++) {
+          if (k - first <= (strip_count * (q + 1) + 3) / 4) {
+            c.quarter[q] = c.count;
+          }
+        }
         for (int a = 0; a < 3; a++) {
           mn[a] = std::min(mn[a], st.mn[a]);
           mx[a] = std::max(mx[a], st.mx[a]);
@@ -396,7 +418,7 @@ struct LevelPrep {
 inline void build(const tfrag3::Level& lev, bool jak1, LevelPrep& out, bool jakx = false) {
   out.shrub.resize(lev.shrub_trees.size());
   for (size_t i = 0; i < lev.shrub_trees.size(); i++) {
-    build_shrub_chunks(lev.shrub_trees[i], out.shrub[i]);
+    build_shrub_chunks(lev.shrub_trees[i], out.shrub[i], jakx);
   }
   std::vector<int> tex_alpha(lev.textures.size(), -1);
   for (int g = 0; g < tfrag3::TFRAG_GEOS; g++) {

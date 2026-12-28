@@ -979,6 +979,35 @@ TEST(ARM64Alu, scalar_float_min_max) {
 #endif  // __aarch64__
 
 #ifdef __aarch64__  // runs the code it emits
+// FIX 218: one NaN input must not spread. A traffic car in Jak X with a NaN brake broke the player's car.
+TEST(ARM64Alu, float_min_max_drop_nan) {
+  CodeTester tester(InstructionSet::ARM64);
+  tester.init_code_buffer(1024);
+  const float nan = std::numeric_limits<float>::quiet_NaN();
+  const float pairs[][2] = {{nan, 0.5f}, {0.5f, nan}, {nan, -1.f}, {-1.f, nan}};
+  for (auto& p : pairs) {
+    for (bool want_max : {false, true}) {
+      u32 ab, bb;
+      memcpy(&ab, &p[0], 4);
+      memcpy(&bb, &p[1], 4);
+      tester.clear();
+      tester.emit_push_all_gprs(true);
+      tester.emit(IGen::movd_f32_gpr32(tester.generator(), Register(V0), Register(X0)));
+      tester.emit(IGen::movd_f32_gpr32(tester.generator(), Register(V1), Register(X1)));
+      tester.emit(want_max ? IGen::max_f32_f32(tester.generator(), Register(V0), Register(V1))
+                           : IGen::min_f32_f32(tester.generator(), Register(V0), Register(V1)));
+      tester.emit(IGen::movd_gpr32_f32(tester.generator(), Register(X0), Register(V0)));
+      tester.emit_pop_all_gprs(true);
+      tester.emit_return();
+      u32 got = (u32)tester.execute_ret<u64>(ab, bb, 0, 0);
+      float gotf;
+      memcpy(&gotf, &got, 4);
+      EXPECT_EQ(gotf, std::isnan(p[0]) ? p[1] : p[0]) << (want_max ? "max " : "min ") << p[0] << ", " << p[1];
+    }
+  }
+  tester.clear();
+}
+
 TEST(ARM64Alu, gpr64_displaced_ops) {
   CodeTester tester(InstructionSet::ARM64);
   tester.init_code_buffer(8192);

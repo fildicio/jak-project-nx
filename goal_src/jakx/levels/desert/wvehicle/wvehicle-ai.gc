@@ -641,6 +641,10 @@
          )
         (else
           (set! (-> this v-flags) (the-as vehicle-flag (logior (vehicle-flag ai-off-nav-mesh) (-> this v-flags))))
+          ;; og:preserve-this FIX 218 (AI-assisted): probe-nav-mesh-corners leaves this vector alone when all
+          ;; four corners are on the mesh, so the original steers by leftover stack data here. As NaN it broke
+          ;; the traffic cars of Rush Hour, then the player's car on contact: black screen, then a freeze.
+          (set! (-> s5-0 3 quad) (-> arg1 quad))
           (probe-nav-mesh-corners this sv-20 (-> s5-0 3))
           (set! (-> s5-0 3 y) 0.0)
           (vector-xz-normalize! (-> s5-0 3) 1.0)
