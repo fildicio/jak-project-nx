@@ -196,6 +196,14 @@ constexpr int kPfGateStableSec = 1;
 
 Loader::Loader(const fs::path& base_path, int max_levels, GameVersion version)
     : m_base_path(base_path), m_max_levels(max_levels), m_game_version(version) {
+  if (m_game_version == GameVersion::JakX) {  // FIX 221
+    m_unpack_helpers.start(2, [] {
+#ifdef __SWITCH__
+      switch_platform::switch_pin_current_thread("loader-help", 2);
+#endif
+    });
+    lg::info("[loader] {} unpack helpers", m_unpack_helpers.count());
+  }
   m_loader_thread = std::thread(&Loader::loader_thread, this);
   m_loader_stages = make_loader_stages();
 }
@@ -1089,7 +1097,7 @@ void Loader::update_frame_budget() {
     }
   }
   if (m_game_version == GameVersion::JakX && game_pending > 0 &&
-      track_parts::in_menus(m_desired_levels)) {
+      track_parts::player_waits(m_desired_levels)) {
     want = {14.f, 4 * 1024 * 1024, 4096};  // the player waits for the race: a short load is better
     mode = "catchup-menu";
   }
@@ -1522,28 +1530,23 @@ void Loader::loader_thread() {
 
       Timer unpack_timer;
       {
-        auto p = scoped_prof("tie-unpack");
+        // FIX 221: Jak X unpacks on three threads (a big track took 0.6 s on one)
+        auto p = scoped_prof("unpack");
+        std::vector<parallel_jobs::Job> jobs;
         for (auto& tie_tree : result->tie_trees) {
           for (auto& tree : tie_tree) {
-            tree.unpack();
+            jobs.push_back({tree.packed_vertices.color_indices.size(), [&tree] { tree.unpack(); }});
           }
         }
-      }
-
-      {
-        auto p = scoped_prof("tfrag-unpack");
         for (auto& t_tree : result->tfrag_trees) {
           for (auto& tree : t_tree) {
-            tree.unpack();
+            jobs.push_back({tree.packed_vertices.vertices.size(), [&tree] { tree.unpack(); }});
           }
         }
-      }
-
-      {
-        auto p = scoped_prof("shrub-unpack");
-        for (auto& shrub_tree : result->shrub_trees) {
-          shrub_tree.unpack();
+        for (auto& tree : result->shrub_trees) {
+          jobs.push_back({tree.packed_vertices.total_vertex_count, [&tree] { tree.unpack(); }});
         }
+        m_unpack_helpers.run_all(std::move(jobs));
       }
       decode_level_bcn_to_rgba(*result);  // FIX 91: off the render thread
       hash_level_textures(*result);       // FIX 103: dedup keys, off the render thread

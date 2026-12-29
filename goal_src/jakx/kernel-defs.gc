@@ -458,6 +458,7 @@
 (define-extern pc-screen-shot (function none))
 ;; name, near and far draw distance of a plant type (FIX 219, Switch renderer)
 (define-extern pc-set-shrub-dist (function string int int none))
+(define-extern pc-set-load-screen (function int none))
 (declare-type screen-shot-settings structure)
 (define-extern pc-register-screen-shot-settings (function screen-shot-settings none))
 (define-extern pc-treat-pad0-as-pad1 (function symbol none))

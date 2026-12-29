@@ -2,6 +2,7 @@
 // SpriteDk.cpp) into the frame command buffer after merc. Same rules as dk_merc_record.cpp:
 // called from present_frame, never submits. Vertices/indices/params live in SpriteDk's GPU ring.
 #include "game/graphics/deko3d_renderer/dk_limits.h"
+#include "game/graphics/deko3d_renderer/dk_particle_steps.h"
 #include "game/graphics/deko3d_renderer/SpriteDk.h"
 #include "game/graphics/deko3d_renderer/dk_jakx_split.h"
 
@@ -39,6 +40,13 @@ uint32_t s_early_draws = 0;
 // ---- FIX 177 (AI-assisted): 540p particle layer ----
 uint32_t s_lr_color = 0, s_lr_depth = 0;  // dktexgpu ids of the layer
 uint32_t s_lr_w = 0, s_lr_h = 0;
+// FIX 220: one layer per step, all made at once so an explosion never waits for a new one
+struct LowresLayer {
+  uint32_t color = 0, depth = 0, w = 0, h = 0;
+};
+LowresLayer s_lr_layers[dkparticles::kSteps];
+dkparticles::StepPicker s_lr_steps;
+uint32_t s_lr_step_frames[dkparticles::kSteps] = {};  // since the last log line
 uint32_t s_lr_frame_depth = 0;  // sampled alias of the frame depth image
 bool s_lr_failed = false;
 bool s_lr_on = false;
@@ -46,24 +54,32 @@ int s_lr_hold = 0;           // frames the layer stays on after the load drops
 uint32_t s_lr_frames = 0;    // frames drawn through the layer since the last log line
 float s_lr_cover_max = 0.f;  // biggest coverage since the last log line
 
-bool lowres_ready(int fb_w, int fb_h) {
+bool lowres_ready(int fb_w, int fb_h, int step) {
   dkdev::SpriteLowresShaders sh;
   const void* depth = dkdev::frame_depth_image();
   if (s_lr_failed || depth == nullptr || !dkdev::sprite_lowres_shaders(&sh)) {
     return false;
   }
-  const uint32_t h = (uint32_t)lowres_height(fb_h);
-  const uint32_t w = ((uint32_t)fb_w * h / (uint32_t)fb_h + 1) & ~1u;
-  if (w != s_lr_w || h != s_lr_h) {
-    dktexgpu::release(s_lr_color);
-    dktexgpu::release(s_lr_depth);
-    s_lr_color = dktexgpu::create_render_target(w, h);
-    s_lr_depth = dktexgpu::create_depth_target(w, h);
-    s_lr_w = w;
-    s_lr_h = h;
-    switch_run_logf("[dk] low-res particle layer %ux%u (frame %dx%d) %s", w, h, fb_w, fb_h,
-                    s_lr_color && s_lr_depth ? "ready" : "FAILED");
+  const int steps = lowres_steps() ? dkparticles::kSteps : 1;
+  for (int i = 0; i < steps; i++) {
+    LowresLayer& l = s_lr_layers[i];
+    const uint32_t h = (uint32_t)dkparticles::step_height(lowres_height(fb_h), i);
+    const uint32_t w = ((uint32_t)fb_w * h / (uint32_t)fb_h + 1) & ~1u;
+    if (w != l.w || h != l.h) {
+      dktexgpu::release(l.color);
+      dktexgpu::release(l.depth);
+      l = {dktexgpu::create_render_target(w, h), dktexgpu::create_depth_target(w, h), w, h};
+      switch_run_logf("[dk] low-res particle layer %ux%u (frame %dx%d) %s", w, h, fb_w, fb_h,
+                      l.color && l.depth ? "ready" : "FAILED");
+    }
   }
+  // a small layer that could not be made: use the normal one
+  const LowresLayer& use =
+      s_lr_layers[step].color && s_lr_layers[step].depth ? s_lr_layers[step] : s_lr_layers[0];
+  s_lr_color = use.color;
+  s_lr_depth = use.depth;
+  s_lr_w = use.w;
+  s_lr_h = use.h;
   // every frame: docking re-creates the frame depth image (same rule as the dkgl glow alias)
   s_lr_frame_depth =
       dktexgpu::alias_external_image(s_lr_frame_depth, depth, (uint32_t)fb_w, (uint32_t)fb_h);
@@ -203,9 +219,15 @@ void record_world(int fb_w, int fb_h, int view) {
     }
     return false;
   };
+  float cover_all = 0.f;
+  for (const LowresRun& r : runs) {
+    cover_all += r.cover;
+  }
+  const int step = lowres_steps() ? s_lr_steps.pick(cover_all) : 0;
   const bool lowres = !views.split() &&  // the layer covers the whole screen
                       lowres_decide(run.cover, fb_w, fb_h) && run.count > 0 &&
-                      lowres_ready(fb_w, fb_h);
+                      lowres_ready(fb_w, fb_h, step);
+  s_lr_step_frames[step] += lowres ? 1 : 0;
 
   const auto rects = dkjakx::view_rects(views, view, fb_w, fb_h);  // whole screen unless split
   DkViewport vp = {(float)rects.viewport.x, (float)rects.viewport.y, (float)rects.viewport.w,
@@ -331,6 +353,16 @@ void record_world(int fb_w, int fb_h, int view) {
                       "layers=%u full-res cover=%.2f",
                       s_lr_frames, run.cover, s_lr_cover_max, (unsigned)run.count,
                       (unsigned)f.draws.size(), (unsigned)runs.size(), cover_left);
+      if (lowres_steps()) {  // FIX 220
+        const uint32_t* n = s_lr_step_frames;
+        const int h = lowres_height(fb_h);
+        switch_run_logf("[dk] particle layer lines (frames): %d (%u) %d (%u) %d (%u) %d (%u)",
+                        dkparticles::step_height(h, 0), n[0], dkparticles::step_height(h, 1), n[1],
+                        dkparticles::step_height(h, 2), n[2], dkparticles::step_height(h, 3), n[3]);
+        for (uint32_t& f : s_lr_step_frames) {
+          f = 0;
+        }
+      }
       s_lr_frames = 0;
       s_lr_cover_max = 0.f;
     }

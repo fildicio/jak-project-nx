@@ -1502,6 +1502,16 @@
   )
 
 ;; WARN: Found some very strange gotos. Check result carefully, this is not well tested.
+;; og:preserve-this FIX 221: is the screen black (or faded out completely)?
+(defun load-screen? ()
+  (or (< (-> *display* base-clock frame-counter) (-> *game-info* blackout-time))
+      (= (-> *setting-control* user-current bg-a) 1.0)
+      )
+  )
+
+;; og:preserve-this FIX 221: 2 ms of the 300 MHz clock (level-load-more may add a few of these)
+(defconstant LOGIN_TIME_LIMIT 600000)
+
 (defun level-update-after-load ((arg0 level) (arg1 login-state))
   (local-vars (v1-5 int) (v1-278 int) (s5-0 int))
   (set! *level-index* (-> arg0 index))
@@ -1509,16 +1519,17 @@
   (let ((s3-0 (-> arg0 bsp drawable-trees)))
     0
     ;; og:preserve-this
-    ; (.mfc0 s5-0 Count)
+    ;; FIX 221: the time limit is back, as in jak 2 and 3 (the PS2 stopped after 0.33 ms per frame and went on
+    ;; in the next one). Without it a whole level was logged in during one frame: 76 ms in the menus.
+    ;; While the screen is black everything is still done at once.
+    (set! s5-0 (the-as int (get-cpu-clock)))
     (label cfg-1)
     0
-    ; (.mfc0 v1-5 Count)
-    ; (let ((v1-6 (- v1-5 s5-0)))
-    ;   (when (< #x186a0 v1-6)
-    ;     (set! arg0 arg0)
-    ;     (goto cfg-130)
-    ;     )
-    ;   )
+    (set! v1-5 (logand #xffffffff (- (the-as int (get-cpu-clock)) s5-0)))
+    (when (and (< LOGIN_TIME_LIMIT v1-5) (not (load-screen?)))
+      (set! arg0 arg0)
+      (goto cfg-130)
+      )
     (let ((s1-0 (the-as int (-> arg1 pos))))
       (when (= (-> arg1 state) -1)
         (when (< s1-0 (-> s3-0 length))
@@ -3373,22 +3384,31 @@
 ;; Every step of a load (one object of a file) took a whole frame, so the ~16 levels of a race took
 ;; seconds although each step is done in under 1 ms. In the menus we take as many steps as fit in
 ;; 5 ms (300 MHz clock) per frame. During a race (menu2 is gone) it stays at one step.
+;; FIX 221: menu2 is also gone while the track of a race loads, so every step took a frame again. The
+;; screen is black then: 10 ms per frame.
 (defconstant LEVEL_LOAD_MORE_TIME 1500000)
+(defconstant LEVEL_LOAD_BLACK_TIME 3000000)
 
 (defun level-load-more ((group level-group))
-  (when (level-get group 'menu2)
-    (let ((start (get-cpu-clock))
-          (busy #t)
-          )
-      (while (and busy (< (- (get-cpu-clock) start) LEVEL_LOAD_MORE_TIME))
-        (set! busy #f)
-        (dotimes (i 18)
-          (let ((lev (-> group level i)))
-            (case (-> lev status)
-              (('loading 'loading-bt 'login)
-               (set! busy #t)
-               (load-continue lev)
-               )
+  (let ((black (load-screen?)))
+    (if (nonzero? pc-set-load-screen)
+        (pc-set-load-screen (if black 1 0))
+        )
+    (when (or black (level-get group 'menu2))
+      (let ((start (get-cpu-clock))
+            (busy #t)
+            (limit (if black LEVEL_LOAD_BLACK_TIME LEVEL_LOAD_MORE_TIME))
+            )
+        (while (and busy (< (logand #xffffffff (- (get-cpu-clock) start)) (the-as uint limit)))
+          (set! busy #f)
+          (dotimes (i 18)
+            (let ((lev (-> group level i)))
+              (case (-> lev status)
+                (('loading 'loading-bt 'login)
+                 (set! busy #t)
+                 (load-continue lev)
+                 )
+                )
               )
             )
           )

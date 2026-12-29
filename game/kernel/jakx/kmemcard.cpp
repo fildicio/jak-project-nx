@@ -2,8 +2,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <memory>
 #include <optional>
 #include <string>
 #include <vector>
@@ -11,9 +13,11 @@
 #include "common/log/log.h"
 #include "common/util/Assert.h"
 #include "common/util/FileUtil.h"
+#include "common/util/FsLock.h"
 
 #include "game/kernel/common/kmemcard.h"
 #include "game/kernel/common/kscheme.h"
+#include "game/system/file_saver.h"
 
 #include "fmt/format.h"
 
@@ -104,6 +108,7 @@ std::string save_file_name(s32 file, s32 slot, u32 save_count) {
 }
 
 std::vector<u8> read_file(const fs::path& path) {
+  SWITCH_FS_LOCK();
   std::error_code ec;
   if (!fs::is_regular_file(path, ec)) {
     return {};
@@ -112,6 +117,7 @@ std::vector<u8> read_file(const fs::path& path) {
 }
 
 bool write_file(const fs::path& path, const void* data, size_t size) {
+  SWITCH_FS_LOCK();
   file_util::create_dir_if_needed_for_file(path);
   auto fd = file_util::open_file(path, "wb");
   if (!fd) {
@@ -157,6 +163,7 @@ void probe_save_file(SaveFile* file) {
   if (file->slot < 0) {
     return;
   }
+  SWITCH_FS_LOCK();
   auto fd = file_util::open_file(save_path(file->name), "rb");
   if (!fd) {
     return;
@@ -176,8 +183,11 @@ SaveCard scan_card() {
   SaveCard card;
   std::vector<std::string> names;
   std::error_code ec;
-  for (fs::directory_iterator it(save_path(""), ec), end; !ec && it != end; it.increment(ec)) {
-    names.push_back(it->path().filename().string());
+  {
+    SWITCH_FS_LOCK();
+    for (fs::directory_iterator it(save_path(""), ec), end; !ec && it != end; it.increment(ec)) {
+      names.push_back(it->path().filename().string());
+    }
   }
   std::sort(names.begin(), names.end());
 
@@ -215,7 +225,7 @@ SaveCard scan_card() {
 
 // The game asks for the card status on every frame (auto-save-check). A scan lists the save folder and
 // opens every save, far too slow for that on an SD card. Only this file writes there, so the last
-// scan stays right until the next operation. Game thread only, like everything here.
+// scan stays right until the next operation. Game thread only.
 std::optional<SaveCard> mc_status_card;
 u32 mc_status_scans = 0;
 
@@ -237,6 +247,7 @@ s32 pick_save_file(const SaveCard& card) {
 
 bool create_missing_files() {
   auto missing = [](const std::string& name) {
+    SWITCH_FS_LOCK();
     std::error_code ec;
     return !fs::exists(save_path(name), ec);
   };
@@ -282,7 +293,10 @@ McStatusCode save_game(s32 slot, const u8* data, const u8* summary) {
   u32 save_count = std::max(card.slots[slot].save_count + 1, 1u);
   auto path = save_path(save_file_name(file_idx, slot, save_count));
   std::error_code ec;
-  fs::rename(save_path(card.files[file_idx].name), path, ec);
+  {
+    SWITCH_FS_LOCK();
+    fs::rename(save_path(card.files[file_idx].name), path, ec);
+  }
   if (ec) {
     lg::error("[MC] failed to rename {} to {}: {}", card.files[file_idx].name, path.string(),
               ec.message());
@@ -303,7 +317,6 @@ McStatusCode save_game(s32 slot, const u8* data, const u8* summary) {
   if (!write_file(path, file.data(), file.size())) {
     return McStatusCode::WRITE_ERROR;
   }
-  mc_last_slot = slot;
   return McStatusCode::OK;
 }
 
@@ -329,7 +342,6 @@ McStatusCode load_game(s32 slot, u8* data) {
     return McStatusCode::READ_ERROR;
   }
   memcpy(data, save_data, SAVE_DATA_SIZE);
-  mc_last_slot = slot;
   return McStatusCode::OK;
 }
 
@@ -425,8 +437,42 @@ McStatusCode load_ghost(s32 index, u8* data) {
   return McStatusCode::OK;
 }
 
-McStatusCode run_op(McOp op) {
-  switch (op.kind) {
+/*!
+ * FIX 222: an operation takes up to 80 ms on an SD card, and the game stood still for it. The saver
+ * thread does it with its own copy of the data; the game asks for the result every frame, as it did
+ * with the PS2's memory card. The game's memory is only touched on the game thread.
+ */
+struct McJob {
+  McOpKind kind = McOpKind::NO_OP;
+  s32 index = 0;
+  std::vector<u8> data;
+  std::vector<u8> summary;
+  McStatusCode result = McStatusCode::BUSY;
+  SaveCard card;  // the card afterwards
+  std::atomic<bool> done{false};
+};
+std::shared_ptr<McJob> mc_job;
+
+// how much of the game's memory an operation uses. 0 = patches, never used by the PC port: done at
+// once, because their size is only known from their content.
+s32 op_data_size(McOpKind kind) {
+  switch (kind) {
+    case McOpKind::SAVE:
+    case McOpKind::LOAD:
+      return SAVE_DATA_SIZE;
+    case McOpKind::SAVE_COMMON:
+    case McOpKind::LOAD_COMMON:
+      return COMMON_FILE_SIZE;
+    case McOpKind::SAVE_GHOST:
+    case McOpKind::LOAD_GHOST:
+      return GHOST_SIZE;
+    default:
+      return 0;
+  }
+}
+
+McStatusCode run_op(McOpKind kind, s32 index, u8* data, const u8* summary) {
+  switch (kind) {
     case McOpKind::SAVE:
     case McOpKind::SAVE_COMMON:
     case McOpKind::SAVE_PATCH:
@@ -439,25 +485,46 @@ McStatusCode run_op(McOp op) {
       break;
   }
 
-  switch (op.kind) {
+  switch (kind) {
     case McOpKind::SAVE:
-      return save_game(op.index, op.data.c(), op.summary.c());
+      return save_game(index, data, summary);
     case McOpKind::SAVE_COMMON:
-      return save_common(op.data.c());
+      return save_common(data);
     case McOpKind::SAVE_PATCH:
-      return save_patch(op.data.c());
+      return save_patch(data);
     case McOpKind::SAVE_GHOST:
-      return save_ghost(op.index, op.data.c());
+      return save_ghost(index, data);
     case McOpKind::LOAD:
-      return load_game(op.index, op.data.c());
+      return load_game(index, data);
     case McOpKind::LOAD_COMMON:
-      return load_common(op.data.c());
+      return load_common(data);
     case McOpKind::LOAD_PATCH:
-      return load_patch(op.data.c());
+      return load_patch(data);
     case McOpKind::LOAD_GHOST:
-      return load_ghost(op.index, op.data.c());
+      return load_ghost(index, data);
     default:
       ASSERT_NOT_REACHED();
+  }
+}
+
+// back on the game thread: hand the result to the game
+void finish_job(const McJob& job, McOp& op) {
+  const bool ok = job.result == McStatusCode::OK;
+  switch (job.kind) {
+    case McOpKind::LOAD:
+    case McOpKind::LOAD_GHOST:
+      if (ok) {
+        memcpy(op.data.c(), job.data.data(), job.data.size());
+      }
+      break;
+    case McOpKind::LOAD_COMMON:  // also filled when the file is bad
+      memcpy(op.data.c(), job.data.data(), job.data.size());
+      break;
+    case McOpKind::SAVE_COMMON:
+      memcpy(op.data.c(), job.data.data(), 8);  // magic and checksum
+      break;
+    default:
+      break;
   }
 }
 
@@ -483,6 +550,8 @@ u64 finish_op(McStatusCode result) {
 }  // namespace
 
 void kmemcard_init_globals() {
+  file_saver().wait_idle();
+  mc_job.reset();
   mc_op = {};
   mc_last_slot = -1;
   mc_status_card.reset();
@@ -494,10 +563,47 @@ u32 kmemcard_status_scans() {
 }
 
 void MC_run() {
-  if (mc_op.kind != McOpKind::NO_OP) {
-    mc_op.result = run_op(mc_op);
+  if (mc_op.kind == McOpKind::NO_OP) {
+    return;
+  }
+  const s32 size = op_data_size(mc_op.kind);
+  if (size == 0) {
+    mc_op.result = run_op(mc_op.kind, mc_op.index, mc_op.data.c(), nullptr);
     mc_status_card.reset();
     mc_op.kind = McOpKind::NO_OP;
+    return;
+  }
+  if (!mc_job) {
+    mc_job = std::make_shared<McJob>();
+    mc_job->kind = mc_op.kind;
+    mc_job->index = mc_op.index;
+    mc_job->data.assign(mc_op.data.c(), mc_op.data.c() + size);
+    if (mc_op.kind == McOpKind::SAVE) {
+      mc_job->summary.assign(mc_op.summary.c(), mc_op.summary.c() + MC_SUMMARY_SIZE);
+    }
+    file_saver().post([job = mc_job]() {
+      McStatusCode result = McStatusCode::INTERNAL_ERROR;
+      try {
+        result = run_op(job->kind, job->index, job->data.data(), job->summary.data());
+        job->card = scan_card();
+      } catch (std::exception& e) {
+        lg::error("[MC] operation failed: {}", e.what());
+      }
+      job->result = result;
+      job->done = true;
+    });
+    return;
+  }
+  if (mc_job->done) {
+    finish_job(*mc_job, mc_op);
+    if (mc_job->result == McStatusCode::OK &&
+        (mc_job->kind == McOpKind::SAVE || mc_job->kind == McOpKind::LOAD)) {
+      mc_last_slot = mc_job->index;
+    }
+    mc_status_card = mc_job->card;
+    mc_op.result = mc_job->result;
+    mc_op.kind = McOpKind::NO_OP;
+    mc_job.reset();
   }
 }
 
@@ -520,6 +626,7 @@ void MC_get_status(s32 card_idx, Ptr<McSlotInfo> info) {
   info->last_file = mc_last_slot;
   info->mem_actual = CARD_KB_REQUIRED;
   if (!mc_status_card) {
+    file_saver().wait_idle();  // never look while a save is half written
     mc_status_card = scan_card();
     mc_status_scans++;
   }

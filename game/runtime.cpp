@@ -102,6 +102,7 @@
 #include "game/overlord/jak3/overlord.h"
 #include "game/overlord/jakx/overlord.h"
 #include "game/system/Deci2Server.h"
+#include "game/system/file_saver.h"
 #include "game/system/iop_thread.h"
 #include "sce/deci2.h"
 #include "sce/iop.h"
@@ -587,6 +588,8 @@ RuntimeExitStatus exec_runtime(GameLaunchOptions game_options, int argc, const c
   auto& ee_worker_thread = tm.create_thread("EE-Worker");
   prof().end_event();
 
+  file_saver().start();  // FIX 222
+
   // step 3: start the EE!
   {
     auto p = scoped_prof("startup::exec_runtime::iop-start");
@@ -635,6 +638,7 @@ RuntimeExitStatus exec_runtime(GameLaunchOptions game_options, int argc, const c
 
   // join and exit
   tm.join();
+  file_saver().stop();  // FIX 222: finish writing saves and settings
 
   // kill renderer after all threads are stopped.
   // this makes sure the std::shared_ptr<Display> is destroyed in the main thread.

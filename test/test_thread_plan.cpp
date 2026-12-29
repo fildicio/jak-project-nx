@@ -17,7 +17,7 @@ TEST(ThreadPlan, LoaderNeverBeatsTheGame) {
   // smaller = more important
   EXPECT_LT(prio("audio"), prio("IOP"));
   EXPECT_LT(prio("IOP"), prio("EE"));
-  for (const char* background : {"loader", "DMP", "EE-Worker", "deci2"}) {
+  for (const char* background : {"loader", "loader-help", "saver", "DMP", "EE-Worker", "deci2"}) {
     EXPECT_LT(prio("EE"), prio(background)) << background;
   }
   EXPECT_GT(prio("audio"), kMain);
@@ -30,10 +30,11 @@ TEST(ThreadPlan, CoresUntouchedWithoutTheFourthCore) {
   }
 }
 
-TEST(ThreadPlan, OnlyTheLoaderMovesToTheFourthCore) {
+TEST(ThreadPlan, OnlyBackgroundWorkMovesToTheFourthCore) {
   EXPECT_EQ(thread_plan("loader", 0xF).mask, 0x8u);
+  EXPECT_EQ(thread_plan("saver", 0xF).mask, 0x8u);  // FIX 222
   EXPECT_EQ(thread_plan("loader", 0xF).ideal_core, 3);
-  for (const char* r : {"EE", "IOP", "render", "audio", "DMP", "EE-Worker"}) {
+  for (const char* r : {"EE", "IOP", "render", "audio", "DMP", "EE-Worker", "loader-help"}) {
     EXPECT_EQ(thread_plan(r, 0xF).mask, 0x7u) << r;
   }
 }

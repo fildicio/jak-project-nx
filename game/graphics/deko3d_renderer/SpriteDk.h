@@ -272,6 +272,9 @@ LowresMode lowres_mode();
 // 0 (default) = by screen: 360 in handheld (720p), 540 docked (1080p). Else a fixed height.
 void set_lowres_height(int h);
 int lowres_height(int fb_h);
+// FIX 220 (Jak X): a smaller layer while explosions fill the screen, see dk_particle_steps.h.
+void set_lowres_steps(bool on);
+bool lowres_steps();
 // Fraction of the screen one sprite covers (CPU copy of sprite3.vert's corner maths, clipped to
 // the screen, near fade included). verts = the sprite's 4 vertices.
 float sprite_cover(const SpriteVertParams& p, const Vertex* verts);

@@ -630,6 +630,13 @@ LowresMode lowres_mode() {
 void set_lowres_height(int h) {
   s_lowres_h = h;
 }
+static bool s_lowres_steps = false;
+void set_lowres_steps(bool on) {
+  s_lowres_steps = on;
+}
+bool lowres_steps() {
+  return s_lowres_steps;
+}
 int lowres_height(int fb_h) {
   if (s_lowres_h > 0) {
     return s_lowres_h;

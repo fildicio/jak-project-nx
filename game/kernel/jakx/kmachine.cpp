@@ -5,6 +5,7 @@
 #include "common/symbols.h"
 
 #include "game/graphics/deko3d_renderer/dk_shrub_dist.h"
+#include "game/graphics/opengl_renderer/loader/track_parts.h"
 #include "game/graphics/gfx.h"
 #include "game/graphics/jakx_texture_remap.h"
 #include "game/graphics/sceGraphicsInterface.h"
@@ -377,6 +378,13 @@ static void pc_set_shrub_dist(u32 name, s32 near_dist, s32 far_dist) {
   }
 }
 
+// FIX 221 (AI-assisted): 1 = the screen is black or shows only "loading"
+static void pc_set_load_screen(s32 on) {
+  if (track_parts::load_screen().exchange(on != 0) != (on != 0)) {
+    lg::info("[loader] screen {}: loading at {} speed", on ? "black" : "visible", on ? "full" : "normal");
+  }
+}
+
 void InitMachine_PCPort() {
   // PC Port added functions
   init_common_pc_port_functions(
@@ -393,6 +401,7 @@ void InitMachine_PCPort() {
   make_function_symbol_from_c("__pc-set-active-levels",
                               (void*)kmachine_extras::pc_set_active_levels);
   make_function_symbol_from_c("pc-set-shrub-dist", (void*)pc_set_shrub_dist);
+  make_function_symbol_from_c("pc-set-load-screen", (void*)pc_set_load_screen);
   make_function_symbol_from_c("__pc-get-tex-remap", (void*)lookup_jakx_texture_dest_offset);
   make_function_symbol_from_c("pc-init-autosplitter-struct",
                               (void*)kmachine_extras::init_autosplit_struct);

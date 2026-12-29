@@ -14,7 +14,8 @@
  *  - audio above both: very short work with a deadline.
  *
  * Core 3 belongs to the system. Only an installed title whose NPDM says highest_cpu_id 3 may use it
- * (process core mask bit 3); then only the loader goes there, everything else stays on 0-2.
+ * (process core mask bit 3); then only the loader and the saver (FIX 222) go there, everything else
+ * stays on 0-2.
  */
 #include <cstdint>
 #include <cstring>
@@ -37,7 +38,7 @@ inline ThreadPlan thread_plan(const char* role, uint64_t process_mask) {
     p.priority = 0x3A;
   }
   if (process_mask & 0x8) {
-    if (is("loader")) {
+    if (is("loader") || is("saver")) {
       p.ideal_core = 3;
       // Only core 3: with cores 0-2 also allowed the kernel may move it there and leave it there, next
       // to the game (core 3 is a preference, not a promise).

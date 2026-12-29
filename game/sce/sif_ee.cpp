@@ -1,10 +1,13 @@
 #include "sif_ee.h"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
+#include "common/log/log.h"
 #include "common/util/Assert.h"
 #include "common/util/FileUtil.h"
 #include "common/util/FsLock.h"
@@ -16,6 +19,7 @@
 #include "common/versions/versions.h"
 
 #include "game/runtime.h"
+#include "game/system/file_saver.h"
 #include "game/system/iop_thread.h"
 
 namespace ee {
@@ -27,6 +31,25 @@ std::unordered_map<s32, FILE*> sce_fds;
 // file is closed -- the second open then overwrites the live entry of an already-open file,
 // leaking it and handing two callers the same descriptor.
 s32 sce_fd_counter = 0;
+
+// FIX 222 (AI-assisted): Jak X writes its settings file while menus are up. New files are collected in
+// memory and written by the saver thread when the game closes them.
+struct PendingFile {
+  std::string name;
+  std::vector<u8> data;
+  size_t pos = 0;
+};
+std::unordered_map<s32, PendingFile> sce_pending;
+
+void write_pending(const PendingFile& file) {
+  SWITCH_FS_LOCK();
+  file_util::create_dir_if_needed_for_file(file.name);
+  FILE* fp = file_util::open_file(file.name.c_str(), "wb");
+  const bool ok = fp && fwrite(file.data.data(), 1, file.data.size(), fp) == file.data.size();
+  if (!((!fp || fclose(fp) == 0) && ok)) {
+    lg::error("[SCE] could not write {}", file.name);
+  }
+}
 }  // namespace
 
 void LIBRARY_sceSif_register(::IOP* i) {
@@ -40,6 +63,7 @@ void LIBRARY_INIT_sceSif() {
     fclose(kv.second);
   }
   sce_fds.clear();
+  sce_pending.clear();
   sce_fd_counter = 0;
 }
 void sceSifInitRpc(unsigned int mode) {
@@ -119,6 +143,14 @@ s32 sceSifBindRpc(sceSifClientData* bd, u32 request, u32 mode) {
 }
 
 s32 sceOpen(const char* filename, s32 flag) {
+  if (g_game_version == GameVersion::JakX) {
+    if (flag & SCE_TRUNC) {
+      const s32 fd = ++sce_fd_counter;
+      sce_pending[fd] = {file_util::get_file_path({filename}), {}, 0};
+      return fd;
+    }
+    file_saver().wait_idle();  // the file may still be on its way. Before the lock: the saver needs it
+  }
   SWITCH_FS_LOCK();
   FILE* fp = nullptr;
   auto name = file_util::get_file_path({filename});
@@ -181,6 +213,11 @@ s32 sceClose(s32 fd) {
     // todo, what should we really return?
     return 0;
   }
+  if (auto it = sce_pending.find(fd); it != sce_pending.end()) {
+    file_saver().post([file = std::move(it->second)]() { write_pending(file); });
+    sce_pending.erase(it);
+    return 0;
+  }
 
   auto kv = sce_fds.find(fd);
   if (kv != sce_fds.end()) {
@@ -204,6 +241,17 @@ s32 sceRead(s32 fd, void* buf, s32 nbyte) {
 }
 
 s32 sceWrite(s32 fd, const void* buf, s32 nbyte) {
+  if (auto it = sce_pending.find(fd); it != sce_pending.end()) {
+    PendingFile& file = it->second;
+    if (nbyte > 0) {
+      if (file.data.size() < file.pos + nbyte) {
+        file.data.resize(file.pos + nbyte);
+      }
+      memcpy(file.data.data() + file.pos, buf, nbyte);
+      file.pos += nbyte;
+    }
+    return nbyte;
+  }
   SWITCH_FS_LOCK();
   auto kv = sce_fds.find(fd);
   if (kv == sce_fds.end()) {
@@ -215,6 +263,14 @@ s32 sceWrite(s32 fd, const void* buf, s32 nbyte) {
 }
 
 s32 sceLseek(s32 fd, s32 offset, s32 where) {
+  if (auto it = sce_pending.find(fd); it != sce_pending.end()) {
+    PendingFile& file = it->second;
+    const s64 base = where == SCE_SEEK_SET   ? 0
+                     : where == SCE_SEEK_CUR ? (s64)file.pos
+                                             : (s64)file.data.size();
+    file.pos = (size_t)std::max<s64>(0, base + offset);
+    return (s32)file.pos;
+  }
   SWITCH_FS_LOCK();
   auto kv = sce_fds.find(fd);
   if (kv == sce_fds.end()) {

@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "game/graphics/opengl_renderer/loader/parallel_jobs.h"
 #include "common/custom_data/Tfrag3Data.h"
 #include "common/util/FileUtil.h"
 #include "common/util/Timer.h"
@@ -155,6 +156,7 @@ class Loader {
   std::unique_ptr<LevelData> m_prepared_drop;  // no longer wanted, the loader thread frees it
   std::string m_file_in_flight;  // FIX 196: file the loader thread is reading now
 
+  parallel_jobs::Helpers m_unpack_helpers;
   std::thread m_loader_thread;
   std::mutex m_loader_mutex;
   std::condition_variable m_loader_cv;

@@ -1,7 +1,9 @@
 // Jak X (AI-assisted): car paint textures and loading the whole track ahead.
+#include <chrono>
 #include <cstring>
 #include <set>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "common/util/FileUtil.h"
@@ -122,7 +124,10 @@ class JakXCardStatus : public ::testing::Test {
   void save(int slot, u8 v) {
     memset(m_mem.data() + kSummary, v, jakx::MC_SUMMARY_SIZE);
     ASSERT_EQ(jakx::MC_save(0, slot, Ptr<u8>(kData), Ptr<u8>(kSummary)), 1u);
-    jakx::MC_run();
+    for (int frame = 0; frame < 5000 && jakx::MC_check_result() == (u32)McStatusCode::BUSY; frame++) {
+      jakx::MC_run();
+      std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
     ASSERT_EQ(jakx::MC_check_result(), (u32)McStatusCode::OK);
   }
   std::vector<u8> m_mem;

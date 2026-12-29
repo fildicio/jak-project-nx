@@ -8,6 +8,7 @@
  * next one on the road first, and they are kept until the race moves to another track.
  */
 #include <algorithm>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -98,6 +99,18 @@ std::string next_request(const std::vector<std::string>& held, bool ahead, Have&
  */
 inline bool in_menus(const std::vector<std::string>& held) {
   return std::find(held.begin(), held.end(), "menu2") != held.end();
+}
+
+/*!
+ * FIX 221: the game says when the screen is black or shows only "loading". A load may take most of a
+ * frame then too: menu2 is already gone while the track of a race loads.
+ */
+inline std::atomic<bool>& load_screen() {
+  static std::atomic<bool> on{false};
+  return on;
+}
+inline bool player_waits(const std::vector<std::string>& held) {
+  return in_menus(held) || load_screen().load(std::memory_order_relaxed);
 }
 
 /*!

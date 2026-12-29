@@ -1014,6 +1014,8 @@ static void setup_lowres_particles() {
     lowres = dksprite::LowresMode::Always;
     if (dksprite::lowres_height(1080) == 540) {
       dksprite::set_lowres_height(360);  // not when gk_dk_spriteres.txt holds a height
+      snprintf(path, sizeof(path), "sdmc:/switch/%s/gk_dk_nosteps.txt", game);
+      dksprite::set_lowres_steps(access(path, F_OK) != 0);  // FIX 220
     }
   }
   dksprite::set_lowres(lowres);
