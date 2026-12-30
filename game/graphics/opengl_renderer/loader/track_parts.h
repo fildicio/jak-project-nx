@@ -9,6 +9,7 @@
  */
 #include <algorithm>
 #include <atomic>
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -111,6 +112,17 @@ inline std::atomic<bool>& load_screen() {
 }
 inline bool player_waits(const std::vector<std::string>& held) {
   return in_menus(held) || load_screen().load(std::memory_order_relaxed);
+}
+
+// Free buffer memory needed to read the next part of a track ahead: up to ~60 MB, twice that with one
+// waiting, and some spare.
+constexpr uint64_t kRoomForPart = 160ull << 20;
+// FIX 223 (AI-assisted): below this, tracks and cars of earlier races are thrown out. They stayed until a
+// request had failed: after 17 minutes 23-46 MB were free, so nothing was read ahead any more, and
+// 8 requests failed while the sewer and Kras still filled the memory on Ice.
+constexpr uint64_t kKeepFree = 256ull << 20;
+inline bool make_room(uint64_t free_bytes) {
+  return free_bytes < kKeepFree;
 }
 
 /*!

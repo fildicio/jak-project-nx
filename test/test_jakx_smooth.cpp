@@ -103,6 +103,17 @@ TEST(JakXSmooth, UnpackErrorsReachTheLoader) {
   EXPECT_EQ(ran, 18);
 }
 
+// FIX 223: old tracks must go while there is still room for the next part of this one
+TEST(JakXSmooth, OldTracksGoBeforeMemoryRunsOut) {
+  constexpr uint64_t mb = 1 << 20;
+  for (uint64_t free_mb : {0, 23, 46, 159, 160, 220}) {  // 23-46: the log of 2026-12-30
+    EXPECT_TRUE(track_parts::make_room(free_mb * mb)) << free_mb;
+  }
+  EXPECT_FALSE(track_parts::make_room(300 * mb));  // plenty: keep them, the next race may be there
+  // one more part (60 MB) fits between "throw out" and "no room to read ahead"
+  EXPECT_GE(track_parts::kKeepFree, track_parts::kRoomForPart + 60 * mb);
+}
+
 TEST(JakXSmooth, RaceLoadIsAWaitToo) {
   track_parts::load_screen() = false;
   EXPECT_TRUE(track_parts::player_waits({"menu2"}));

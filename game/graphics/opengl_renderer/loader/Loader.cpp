@@ -621,7 +621,7 @@ bool Loader::room_for_track_part() {
     return false;
   }
   const u64 buffers = m_buffer_pool.pooled_bytes(), heap = dkdev::heap_info().total_free();
-  if (buffers < 160ull * 1024 * 1024 || heap < 400ull * 1024 * 1024 ||
+  if (buffers < track_parts::kRoomForPart || heap < 400ull * 1024 * 1024 ||
       dktexgpu::live_count() + 1024 > dklimits::kTexSlots) {
     static std::chrono::steady_clock::time_point s_said;
     const auto now = std::chrono::steady_clock::now();
@@ -1815,7 +1815,10 @@ const std::string* Loader::pick_eviction_victim() {
   // which the age test already gates.
   // -------------------------------------------------------------------------
   const bool at_cap = (int)m_loaded_tfrag3_levels.size() >= max_live_levels();
-  const bool low_mem = loader_under_pressure();
+  // FIX 223: Jak X makes room before a request fails
+  const bool make_room = m_game_version == GameVersion::JakX &&
+                         track_parts::make_room(m_buffer_pool.pooled_bytes());
+  const bool low_mem = make_room || loader_under_pressure();
   // FIX 189: jak1 throws away areas that are not next to the player first. The other games keep
   // the plain "oldest first" order.
   auto near_player = [&](const std::string& name) {
@@ -1887,7 +1890,7 @@ const std::string* Loader::pick_eviction_victim() {
   // what FIX 76 prefetching already runs with. Any real allocation failure, or
   // sdmc:/gk_nowarm.txt, restores the old eviction exactly; at_cap evicts as
   // before; reclaim_gpu_memory() can still take warm levels under pressure.
-  if (best != nullptr && !cap_victim && m_buffer_pool.failed_allocations() == 0) {
+  if (best != nullptr && !cap_victim && !make_room && m_buffer_pool.failed_allocations() == 0) {
     static const bool s_nowarm = access("sdmc:/gk_nowarm.txt", F_OK) == 0;
     const int slots = m_game_version == GameVersion::Jak1 ? 2 : 1;
     const int keep = s_nowarm ? 0 : std::max(0, slots - (int)m_prefetch_resident.size());
@@ -2633,6 +2636,13 @@ void Loader::update(TexturePool& texture_pool) {
         }
 #endif
         unload_level_gpu_objects(*lev, texture_pool);
+#ifdef __SWITCH__
+        if (m_game_version == GameVersion::JakX) {  // FIX 223
+          switch_run_logf("[loader] threw out %s in %.1f ms, buffers free now: %u MB",
+                          victim_name.c_str(), unload_timer.getMs(),
+                          (unsigned)(m_buffer_pool.pooled_bytes() >> 20));
+        }
+#endif
       }
     }
     if (unload_timer.getMs() > 5.f) {
